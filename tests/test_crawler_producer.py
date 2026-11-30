@@ -87,8 +87,10 @@ def test_watched_companies_empty_before_any_list(monkeypatch):
 def test_list_fetched_recently_is_not_fetched_again(raw_store, monkeypatch):
     """還不完整的清單：REFETCH_GAP（30 分鐘）內剛抓過的先不抓，新聞線重跑也不會一直打觀測站、FinMind。"""
     monkeypatch.setattr(pc, "NEWS_LOOKBACK_DAYS", 0)
+    # 時間固定在 11/24 傍晚：用真的現在，過了 11/25 08:00 那天的新聞清單就算完整，不管多久前抓的都不再抓
+    now = pc.datetime.datetime(2026, 11, 24, 18, 1)
+    monkeypatch.setattr(pc.date_utils, "now", lambda: now.replace(tzinfo=pc.date_utils.TAIPEI))
     setup_day(raw_store, "20261124")
-    now = pc.date_utils.now().replace(tzinfo=None)
     recent = (now - pc.datetime.timedelta(minutes=10)).isoformat() + "+08:00"
     raw_store.put("announcement", "2330_202611", {"result": {"data": []}}, fetched_at=recent)
     raw_store.put("stock_news", "2330_20261124", {"data": []}, fetched_at=recent)
