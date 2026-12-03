@@ -47,9 +47,10 @@ def release(f):
 
 
 def test_stock_line_needs_todays_mark_on_trading_days_after_the_last_run(tmp_path):
-    assert "股價線今天（11/24）沒有成功" in check_health.stock_line_problem(NIGHT, True, tmp_path)
-    assert check_health.stock_line_problem(NIGHT, False, tmp_path) is None                        # 休市日
-    assert check_health.stock_line_problem(NIGHT.replace(hour=20), True, tmp_path) is None         # 22:00 那次還沒跑
+    # locks=()：不看真的鎖檔（真的資料線正在跑時會鎖著，測試結果就跟著現在有沒有在跑變）
+    assert "股價線今天（11/24）沒有成功" in check_health.stock_line_problem(NIGHT, True, tmp_path, ())
+    assert check_health.stock_line_problem(NIGHT, False, tmp_path, ()) is None                        # 休市日
+    assert check_health.stock_line_problem(NIGHT.replace(hour=20), True, tmp_path, ()) is None         # 22:00 那次還沒跑
     lock = tmp_path / "pipeline.lock"
     assert "沒有成功" in check_health.stock_line_problem(NIGHT, True, tmp_path, (lock,))            # 沒有鎖檔
     with open(lock, "a+") as holder:   # 22:00 那次還在跑（鎖著；就算 log 很久沒寫，例如在等鎖）

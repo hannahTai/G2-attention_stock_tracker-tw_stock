@@ -541,11 +541,13 @@ def test_card_summary_reads_only_stage_and_ai(db):
             run("INSERT INTO stage_trading_day (trade_date, is_trading) VALUES (:d, TRUE)", d=trading)
             run("INSERT INTO stage_notice_day (query_date, notice_count) VALUES (:d, 1)", d=trading)   # 那天的注意股、
             run("INSERT INTO stage_punish_day (query_date, punish_count) VALUES (:d, 1)", d=trading)   # 處置股整理好了
-        for stock in ("1101", "2317", "2330"):   # 這幾檔 11/20 的新聞清單、11 月的公告清單抓到了（9910 沒抓：不寫）
+        # 這幾檔 11/20 的新聞清單、11 月的公告清單抓到了（9910 沒抓：不寫）。
+        # 抓取時間固定在 11/20 晚上：用現在的話，過了 11/21 08:00 就算完整清單，後面「注意股比清單晚抓」那段就測不到
+        for stock in ("1101", "2317", "2330"):
             for source, key in (("raw_stock_news", f"{stock}_20261120"), ("raw_announcement", f"{stock}_202611"),
                                 ("raw_announcement", f"{stock}_202610")):   # 上個月的公告清單也抓過
                 run(f"INSERT INTO {source} (raw_key, fetched_at, http_status, ok, url, body) "
-                    "VALUES (:k, LOCALTIMESTAMP, 200, TRUE, 'test', '{}')", k=key)
+                    "VALUES (:k, '2026-11-20 20:00', 200, TRUE, 'test', '{}')", k=key)
         run("INSERT INTO stage_notice (trade_date, stock_id, stock_name, reason_text) "   # 1101：前兩天被列注意，今天沒有
             "VALUES (:d, '1101', '台泥', '最近六個營業日累積收盤價漲幅達32.10%')", d=datetime.date(2026, 11, 18))
         run("INSERT INTO stage_notice_clause (trade_date, stock_id, clause) VALUES (:d, '1101', 1)", d=datetime.date(2026, 11, 18))
@@ -593,7 +595,7 @@ def test_card_summary_reads_only_stage_and_ai(db):
     assert (announcement["category"], announcement["is_negative"], announcement["ai_summary"]) == ("其他", True, "子公司破產")
     # 11/20 的注意股在清單之後才抓到（清單是下午的舊的）：先不寫，等新聞線重抓
     with db.begin() as conn:
-        conn.execute(sqlalchemy.text("UPDATE stage_notice_day SET source_fetched_at = LOCALTIMESTAMP + INTERVAL '1 hour' "
+        conn.execute(sqlalchemy.text("UPDATE stage_notice_day SET source_fetched_at = '2026-11-20 21:00' "
                                      "WHERE query_date = :d"), {"d": day})
     assert repository.list_unsummarized_cards(day, day, "v8") == []
     # 回補：注意股比清單晚抓，但清單已經完整（新聞清單隔天 08:00 以後抓的、公告清單那個月過完以後抓的）：照樣寫
