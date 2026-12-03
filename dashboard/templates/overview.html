@@ -16,6 +16,7 @@
 {# 搜尋框是一般的 <form method="get">：按 Enter 會換成 ?q=輸入的字，只留代號或名稱符合的卡片（分頁、只看照舊）。個股頁沒有搜尋框 #}
 <form class="search" method="get" role="search">
   <input type="search" name="q" value="{{ search or '' }}" placeholder="搜尋代號或名稱" aria-label="搜尋代號或名稱" autocomplete="off">
+  <input type="hidden" name="view" value="wall">
   <input type="hidden" name="date" value="{{ ymd(day) }}">
   {% if tab != 'all' %}<input type="hidden" name="tab" value="{{ tab }}">{% endif %}
   {% if only %}<input type="hidden" name="only" value="{{ only }}">{% endif %}
@@ -52,7 +53,7 @@
 <p class="search-note">搜尋「{{ search }}」：{{ shown }} 檔・<a href="?{{ url_with(q='') }}">清除搜尋</a></p>
 {% endif %}
 
-{% if not sections %}
+{% if not groups %}
   {% if search %}
   <p class="empty">沒有代號或名稱符合「{{ search }}」的股票</p>
   {% elif only %}
@@ -62,14 +63,15 @@
   {% endif %}
 {% endif %}
 
-{# 不分區、沒有小標題：卡片上的標籤已經寫了狀態（聽牌、處置中…）；一般卡片在前，「其他」的小卡片接在後面 #}
-{% for sec in sections %}
-<section class="sec sec-{{ sec.key }}">
-  {# 「其他」（差 2 次以上）比較不急：同樣的卡片、矮一點（cards-sm），全部列出（進度多的在前） #}
-  <div class="cards {{ 'cards-sm' if sec.key == 'rest' }}">
-    {% for c in sec.cards %}{% include "_card.html" %}{% endfor %}
-  </div>
+{# 分組看板：照 聽牌 → 即將處置 → 處置中 → 明日出關 → 其他 分組（views.overview 分好，沒有股票的組不放），每組一個標題（帶顏色）和一句說明，下面一檔一列。
+   「全部」分頁顯示每一組；單一分頁只有那一組。 #}
+{% for g in groups %}
+<section class="group-rows g-{{ g.key }}" aria-labelledby="g-{{ g.key }}">
+  <div class="g-head"><h2 id="g-{{ g.key }}">{{ g.label }}<span class="n mono">{{ g.cards|length }}</span></h2><p>{{ g.note }}</p></div>
+  <ul class="rows">{% for c in g.cards %}{% include "_row.html" %}{% endfor %}</ul>
 </section>
 {% endfor %}
 
 {% endblock %}
+
+{% block scripts %}<script src="/static/sheet.js?v={{ static_version['sheet.js'] }}" defer></script>{% endblock %}

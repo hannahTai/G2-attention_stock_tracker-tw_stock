@@ -3,6 +3,6 @@
 {% block content %}
 <div class="empty">
   <p>{{ message }}</p>
-  <p><a href="?">回總覽</a></p>
+  {% if not embed %}<p><a href="?view=wall{% if back_date %}&amp;date={{ back_date }}{% endif %}">回總覽</a></p>{% endif %}
 </div>
 {% endblock %}

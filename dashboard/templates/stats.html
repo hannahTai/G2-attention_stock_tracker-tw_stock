@@ -130,27 +130,35 @@
     <div class="box">
       {{ chart.columns(punish_chart, period_name ~ "開始處置的股票檔數") }}
     </div>
-    <p class="note">只算 {{ md(history_start) }} 以後公布的處置；{{ '這週還沒過完' if period == 'week' else '還沒開始的' }}顏色較淡，不算進平均。處置一般 {{ normal_days }} 天，計算期間內曾列第 13 款的延長成 {{ extended_days }} 天。</p>
+    <p class="note">只算 {{ md(history_start) }} 以後公布的處置；{{ '這週還沒過完' if period == 'week' else '還沒開始' }}的畫成虛線框，不算進平均。處置一般 {{ normal_days }} 天，計算期間內曾列第 13 款的延長成 {{ extended_days }} 天。</p>
   </section>
 
   <section class="block" aria-labelledby="clause-title">
     <div class="block-head"><h3 id="clause-title">被處置前，最常被列哪一款</h3></div>
     {% if clauses.top %}<p class="insight"><b>{{ clauses.top.pct }}%</b> 有第 {{ clauses.top.no }} 款（{{ clauses.top.name }}），最常見。</p>{% endif %}
     <div class="box">
-      <ol class="hb">
-        {% for r in clauses.rows %}
-        <li class="hb-row"><span class="hb-label">第{{ r.no }}款<span class="muted small"> {{ r.name }}</span></span>
-          <span class="hb-track" aria-hidden="true"><i style="width: {{ r.pct }}%"></i></span>
-          <span class="hb-val"><b class="mono">{{ r.pct }}%</b><span class="hb-sub mono">{{ r.count }} 筆</span></span></li>
-        {% endfor %}
+      {# 第 1 名亮藍、其他暗藍；只列前 3 款，其他收在「其他 N 款」 #}
+      {% macro clause_row(r, top) -%}
+      <li class="hb-row {{ 'top' if top else 'dim' }}"><span class="hb-label">第{{ r.no }}款<span class="muted small"> {{ r.name }}</span></span>
+        <span class="hb-track" aria-hidden="true"><i style="width: {{ r.pct }}%"></i></span>
+        <span class="hb-val"><b class="mono">{{ r.pct }}%</b><span class="hb-sub mono">{{ r.count }} 筆</span></span></li>
+      {%- endmacro %}
+      <ol class="hb clause-hb">
+        {% for r in clauses.rows[:3] %}{{ clause_row(r, loop.first) }}{% endfor %}
       </ol>
+      {% if clauses.rows|length > 3 %}
+      <details class="more"><summary>其他 {{ clauses.rows|length - 3 }} 款</summary>
+        <ol class="hb clause-hb">{% for r in clauses.rows[3:] %}{{ clause_row(r, false) }}{% endfor %}</ol>
+      </details>
+      {% endif %}
     </div>
     <p class="note">共 {{ clauses.total }} 筆，每一筆是某檔股票某一天被列注意，而且這天有算進處置次數。同一天的注意股可能同時列好幾款，所以加起來超過 100%；第 9～14 款不算處置次數，不列。</p>
   </section>
 
+  {# 高於全體上市公司的產業用藍色、不高於的用灰色；每條長條上畫一條虛線＝全體的比例 #}
   {% macro industry_row(r) -%}
-  <li class="hb-row"><span class="hb-label">{{ r.name }}</span>
-    <span class="hb-track" aria-hidden="true"><i style="width: {{ r.rate }}%"></i></span>
+  <li class="hb-row {{ 'above' if r.above else 'below' }}"><span class="hb-label">{{ r.name }}</span>
+    <span class="hb-track" aria-hidden="true"><i style="width: {{ r.rate }}%"></i><span class="ref" style="left: {{ industries.overall }}%"></span></span>
     <span class="hb-val"><b class="mono">{{ r.rate }}</b><span class="hb-sub mono">{{ r.listed }}／{{ r.companies }}</span></span></li>
   {%- endmacro %}
   <section class="block" aria-labelledby="industry-title">
@@ -184,11 +192,11 @@
     </figure>
     {% endif %}
     </div>
-    <p class="note">長條：每 100 家上市公司有幾家被列注意，右邊是被列注意家數／這個產業的上市公司家數。圓餅：被列注意的公司裡各產業占多少，公司多的產業塊就大，不代表比較容易被列注意。</p>
+    <p class="note">長條：每 100 家上市公司有幾家被列注意，右邊是被列注意家數／這個產業的上市公司家數；虛線是全體上市公司的比例，藍色是高於全體的產業。圓餅：被列注意的公司裡各產業占多少，公司多的產業塊就大，不代表比較容易被列注意。</p>
   </section>
 </section>
 {% endif %}
 </div>
 {% endblock %}
 
-{% block scripts %}<script src="/static/stats.js?v={{ js_version }}" defer></script>{% endblock %}
+{% block scripts %}<script src="/static/stats.js?v={{ static_version['stats.js'] }}" defer></script>{% endblock %}

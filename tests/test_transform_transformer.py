@@ -205,6 +205,14 @@ def test_trading_day_calendar_until_covered_day():
     assert df["volume_shares"].isna().tolist() == [True, False, False, True]
 
 
+def test_trading_day_month_start_all_traded():
+    """12/01（二）～12/03（四）都有交易：沒有一天是缺的，也不會出錯（之前 pandas 拒絕指定空的 list，整條股價線卡住）。"""
+    rows = [[f"115/12/0{d}", "1", "1", "1", "1", "1"] for d in (1, 2, 3)]
+    df = clean_trading_day(market_daily_to_frame(envelope(rows, MARKET_API_FIELDS)), "202612", datetime.date(2026, 12, 3),
+                           lambda day: False)
+    assert df["trade_date"].tolist() == [datetime.date(2026, 12, d) for d in (1, 2, 3)] and df["is_trading"].all()
+
+
 def test_holiday_is_western_date():
     df = clean_holiday(holiday_to_frame(envelope([["2026-10-09", "國慶日", "補假"]], HOLIDAY_API_FIELDS)))
     assert df.iloc[0]["holiday_date"] == datetime.date(2026, 10, 9)

@@ -171,7 +171,8 @@ def clean_trading_day(df: pd.DataFrame, month_yyyymm: str, through: datetime.dat
     out.insert(1, "is_trading", out["trade_date"].isin(set(trading["trade_date"])))
     not_updated = pd.Series(False, index=out.index)
     missing = ~out["is_trading"]                                      # 只問資料裡沒有的日子（週末、休市的回應很小）
-    not_updated[missing] = [bool(traded(day)) for day in out.loc[missing, "trade_date"]]
+    if missing.any():   # 月初幾天全是交易日時一天都沒有：pandas 不接受把空的 list 指定進去
+        not_updated[missing] = [bool(traded(day)) for day in out.loc[missing, "trade_date"]]
     if not_updated.any():
         warnings.warn(f"市場成交還沒有 {sorted(out.loc[not_updated, 'trade_date'])}，但那天有收盤行情：先不寫，等下次抓", stacklevel=2)
     return out[~not_updated].sort_values("trade_date", kind="stable").reset_index(drop=True)

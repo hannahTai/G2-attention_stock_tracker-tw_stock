@@ -3,8 +3,8 @@
   line_chart()    折線圖：每日家數、第 13 款（每天一個點，可以好幾條線）
   column_chart()  直條圖：新增處置（每天或每週一根，一條平均線）
 
-網頁沒有 JavaScript：數字直接標在圖上（線的尾端、平均線）；點一下（或滑鼠移上去）顯示那天的說明卡片（tip，CSS 做的）。
-顏色用 kind（accent、amber、seal…），範本把它換成 style.css 的顏色變數，深色模式自動跟著換。
+圖不靠 JavaScript：數字直接標在圖上（線的尾端、平均線）；點一下（或滑鼠移上去）顯示那天的說明卡片（tip，CSS 做的）。
+顏色用 kind（accent、amber、seal…），範本把它換成 style.css 的顏色變數。
 """
 import dataclasses
 import datetime

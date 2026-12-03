@@ -1,0 +1,78 @@
+/* 首頁（templates/home.html、static/home.js）：全幅報價牆（canvas）＋追蹤框＋左下主標＋鎖定後的小卡＋下方拉出的個股頁 */
+html:has(body.home), body.home { height: 100%; overflow: hidden; }
+#feed { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: crosshair; }
+.scanall { position: fixed; inset: 0; pointer-events: none; z-index: 1; background: repeating-linear-gradient(to bottom, rgb(255 255 255 / .035) 0 1px, transparent 1px 3px); }
+
+.hudtop { position: fixed; z-index: 5; left: 0; right: 0; top: 0; background: rgb(11 16 22 / .94); border-bottom: 1px solid var(--line); padding-bottom: 10px !important; display: flex; align-items: center; gap: 18px; flex-wrap: wrap;
+  padding-block: max(12px, env(safe-area-inset-top, 0px)) 0; padding-left: max(20px, env(safe-area-inset-left, 0px)); padding-right: max(20px, env(safe-area-inset-right, 0px)); pointer-events: none; }
+.hudtop > * { pointer-events: auto; }
+.hudtop .nav a { background: none; }
+.title .asof { margin-top: 6px; font: 12px var(--f-mono); color: var(--faint); }
+.hudtop .clock { margin-left: auto; font: 12px var(--f-mono); letter-spacing: .08em; color: var(--hud); font-variant-numeric: tabular-nums; background: rgb(11 16 22 / .8); padding: 4px 8px; }
+.hudbottom { position: fixed; z-index: 5; right: max(20px, env(safe-area-inset-right, 0px)); bottom: max(14px, env(safe-area-inset-bottom, 0px)); font: 12px var(--f-mono); letter-spacing: .08em; color: var(--faint); pointer-events: none; background: rgb(11 16 22 / .8); padding: 4px 8px; }
+
+.title { position: fixed; z-index: 4; max-width: min(580px, calc(100% - 32px));
+  left: max(28px, calc(env(safe-area-inset-left, 0px) + 20px)); bottom: max(36px, calc(env(safe-area-inset-bottom, 0px) + 30px));
+  padding: 18px 20px 16px; background: rgb(11 16 22 / .86); border: 1px solid var(--line); }
+.title h1 { margin: 6px 0; font-size: clamp(28px, 4.2vw, 48px); font-weight: 900; line-height: 1.15; text-wrap: balance; }
+.title p { color: var(--muted); }
+.targets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.targets button, .targets a { font: 500 12px/1 var(--f-mono); letter-spacing: .06em; color: var(--ink); background: transparent; cursor: pointer; text-decoration: none;
+  border: 1px solid var(--line);  padding: 7px 9px; }
+.targets button:hover, .targets button[aria-pressed="true"] { border-color: var(--c); color: var(--c); }
+.targets a i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--c); margin-right: 7px; vertical-align: 1px; }
+.targets a.all { color: var(--muted); }
+.targets a:hover { color: var(--ink); border-color: var(--hud); }
+
+#tbox { position: fixed; left: 0; top: 0; pointer-events: none; z-index: 3; --c: var(--hud); border: 1px solid color-mix(in srgb, var(--c) 70%, transparent); will-change: transform; }
+#tbox span { position: absolute; width: 12px; height: 12px; border: 3px solid var(--c); }
+#tbox .a { top: -2px; left: -2px; border-right: 0; border-bottom: 0; }
+#tbox .b { top: -2px; right: -2px; border-left: 0; border-bottom: 0; }
+#tbox .c { bottom: -2px; left: -2px; border-right: 0; border-top: 0; }
+#tbox .d { bottom: -2px; right: -2px; border-left: 0; border-top: 0; }
+#tbox b { position: absolute; left: -1px; bottom: calc(100% + 4px); white-space: nowrap; font: 600 11px/1 var(--f-mono); letter-spacing: .08em; color: var(--bg); background: var(--c); padding: 4px 6px; }
+
+#panel { position: fixed; z-index: 6; top: max(64px, calc(env(safe-area-inset-top, 0px) + 56px)); right: max(28px, calc(env(safe-area-inset-right, 0px) + 20px));
+  width: 360px; max-height: calc(100% - 100px); overflow: auto; background: rgb(13 19 27 / .95); border: 1px solid var(--line); border-top: 3px solid var(--c); font-size: 14px; }
+#panel header { display: flex; align-items: baseline; gap: 8px; padding: 12px 14px 10px; position: sticky; top: 0; z-index: 2; background: rgb(13 19 27 / .98); border-bottom: 1px solid var(--line); }   /* 卡片往下捲時，名稱和 ✕ 固定在頂端 */
+#panel .code { font: 600 13px var(--f-mono); color: var(--muted); }
+#panel header strong { font-size: 18px; }
+#panel .pill { margin-left: auto; background: var(--c); }
+.close { margin-left: 4px; background: none; border: 0; color: var(--faint); font: 16px var(--f-mono); cursor: pointer; padding: 2px 4px; }
+#zoom { display: block; width: 100%; aspect-ratio: 16 / 7; background: #000; image-rendering: pixelated; }
+.lead { margin: 6px 14px 4px; font-size: 26px; font-weight: 900; color: var(--c); }
+#panel .facts { margin: 0 14px 10px; }
+.ptags { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 14px 10px; }
+.ptags span { font-size: 12px; color: var(--muted); border: 1px solid var(--line); padding: 1px 6px; }
+.psum { margin: 0 14px 12px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 13px; line-height: 1.6; color: var(--muted);
+  display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }   /* AI 摘要：最多 5 行，全文在個股頁 */
+.psum::before { content: "AI 摘要"; display: block; font: 600 11px var(--f-mono); letter-spacing: .08em; color: var(--faint); margin-bottom: 2px; }
+.pgo { display: block; margin: 4px 14px 14px; padding: 9px 12px; text-align: center; font-weight: 700; color: var(--bg); background: var(--c); text-decoration: none; }
+.pgo:hover { filter: brightness(1.1); }
+
+@media (max-width: 720px) {
+  .title { left: max(16px, env(safe-area-inset-left, 0px)); bottom: max(28px, calc(env(safe-area-inset-bottom, 0px) + 20px)); padding: 14px 14px 12px; }
+  .title p { font-size: 14px; }
+  #panel { left: 0; right: 0; top: auto; bottom: 0; width: auto; max-height: 66%;
+    padding-bottom: env(safe-area-inset-bottom, 0px); padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-area-inset-right, 0px); }
+  #zoom { aspect-ratio: 16 / 5; }
+  .hudbottom { display: none; }
+}
+.grain { position: fixed; inset: -20%; z-index: 2; pointer-events: none; opacity: .09; animation: grain .6s steps(3) infinite; }
+@keyframes grain { 0% { transform: translate(0, 0); } 33% { transform: translate(-3%, 2%); } 66% { transform: translate(2%, -3%); } }
+.vignette { position: fixed; inset: 0; z-index: 2; pointer-events: none; background: radial-gradient(ellipse at center, transparent 55%, rgb(0 0 0 / .55)); }
+.pprog { display: grid; gap: 6px; margin: 0 14px 10px; font-size: 13px; color: var(--muted); }
+.pprog .bar { display: flex; gap: 3px; } .pprog .bar i { flex: 1; height: 8px; background: #233040; border: 0; } .pprog .bar i.on { background: var(--c); }
+.sheet-short .sheet-panel { height: 60dvh; }   /* 首頁拉出的個股頁矮一點（Sheet.create({short: true})） */
+@media (max-width: 720px) { .sheet-short .sheet-panel { height: 80dvh; } }
+.title { transition: transform .25s; }
+.title .fold-btn { position: absolute; top: 10px; right: 12px; font: 500 12px var(--f-body); color: var(--muted); background: none; border: 1px solid var(--line); padding: 3px 9px; cursor: pointer; }
+.title .fold-btn:hover { color: var(--ink); border-color: var(--hud); }
+.title.folded { padding: 10px 14px; }
+.title.folded > :not(h1):not(.fold-btn) { display: none; }
+.title.folded h1 { font-size: 18px; margin: 0; padding-right: 64px; }
+
+/* 牆上股票的連結：平常收起來，Tab 到了才在左上角出現 */
+.pick ul { list-style: none; margin: 0; padding: 0; }
+.pick a { position: fixed; left: -9999px; top: 64px; z-index: 7; padding: 8px 12px; background: var(--surface); color: var(--ink); border: 1px solid var(--hud); text-decoration: none; }
+.pick a:focus { left: max(20px, env(safe-area-inset-left, 0px)); }

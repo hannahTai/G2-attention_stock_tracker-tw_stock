@@ -76,8 +76,9 @@ FILTERS = [
 ]
 FILTER_KEYS = [key for key, _ in FILTERS]
 
-RECENT_DAYS = 7   # 個股頁的注意紀錄、處置紀錄（以前的處置）、公開資訊先顯示最近幾天（日曆天，含當天），更早的收起來；
-                  # 新聞資訊也寫「近 7 天」：API 回最近 NEWS_LOOKBACK_DAYS（7）天的新聞，兩個要一樣
+NEWS_DAYS = 7   # 個股頁新聞資訊標題寫的「近 7 天」：API 回最近 NEWS_LOOKBACK_DAYS（7）天的新聞，兩個要一樣
+
+UNCOUNTED_TODAY_TEXT = "・今天被列的款不算次數"   # 進度條說明後面的附註（卡片牆、個股頁、首頁小卡共用）
 
 # 公開資訊的類別標籤分 5 種顏色，看顏色就知道是哪一類公告（條款意思見 schema/stage.sql 的 stage_announcement_clause）。
 # 只看條款分「事件種類」，不判斷利多利空。沒列在這裡的（第51款其他重大事項等）是 other，灰色
@@ -515,10 +516,46 @@ def wall_card(card: dict) -> dict:
         "tone": tone,
         "facts": facts(card),
         "progress": card_progress(card),
-        "announcement_count": card.get("announcement_count") or 0,
         # 今天被列注意、但只有第 9～14 款（不算次數）：進度條旁邊註明，免得以為被列了次數卻沒變
         "uncounted_today": bool(card.get("is_listed_today")) and not card.get("is_counted_today"),
+        "main_tag": next((t["text"] for t in card_tags if t["main"]), ""),   # 主要狀態的字（首頁牆上、小卡的色塊用）
+        "more": more_facts(card),
+        "summary": card.get("ai_summary") or "",
     }
+
+
+def more_facts(card: dict) -> list[tuple[str, str]]:
+    """首頁小卡多放的資訊列（卡片牆一列放不下的）：處置中的處置期間、原因、出關後還差幾次。
+
+    >>> more_facts({"trade_date": datetime.date(2026, 11, 30), "period_start": datetime.date(2026, 11, 24),
+    ...             "period_end": datetime.date(2026, 11, 30), "resume_date": datetime.date(2026, 12, 1),
+    ...             "measure_type": "第一次處置", "trigger_condition": "連續三次", "steps_left": 3})
+    [('處置', '11/24–11/30 第一次處置'), ('原因', '連續三次'), ('出關後', '再被列注意 3 次會再處置')]
+    """
+    if status(card) != "punish":
+        return []
+    rows = [("處置", f"{md_range(card.get('period_start'), card.get('period_end'))} {card.get('measure_type') or ''}".strip())]
+    if card.get("trigger_condition"):
+        rows.append(("原因", card["trigger_condition"]))
+    if card.get("steps_left"):
+        rows.append(("出關後", f"再被列注意 {card['steps_left']} 次會再處置"))
+    return rows
+
+
+# 首頁小卡資訊列的順序
+HOME_FACT_ORDER = {label: i for i, label in enumerate(["處置", "原因", "恢復交易", "達標", "撮合", "預收", "出關後", "收盤"])}
+
+
+def home_stock(c: dict) -> dict:
+    """首頁報價牆上的一檔（c 是 wall_card 的結果）：只留 static/home.js 要畫的東西，放進網頁裡的 JSON 小一點。"""
+    progress = c["progress"] and {"kept_cells": c["progress"]["kept_cells"],
+                                  "label": c["progress"]["label"] + (UNCOUNTED_TODAY_TEXT if c["uncounted_today"] else "")}
+    price_text = c["close"] and " ".join(filter(None, [c["close"], c["change"] and c["change"]["text"]]))
+    return {"id": c["stock_id"], "name": c["name"], "section": c["section"], "tone": c["tone"],
+            "status": c["main_tag"], "headline": c["headline"]["text"], "progress": progress,
+            "facts": sorted(c["facts"] + c["more"] + ([("收盤", price_text)] if price_text else []),
+                            key=lambda row: HOME_FACT_ORDER.get(row[0], len(HOME_FACT_ORDER))),
+            "tags": [t["text"] for t in c["tags"] if not t["main"]], "summary": c["summary"]}
 
 
 # ---------- 4. 總覽 ----------
@@ -550,7 +587,7 @@ def overview(rows: list[dict], tab: str = "all", only: str = "", search: str = "
 
     回傳 tab、only、search（看不懂的值換成預設）、counts（各分頁幾檔）、
     filter_counts（這個分頁裡各篩選幾檔）、shown（篩選、搜尋後顯示幾檔）、
-    sections（要顯示的區塊：一般卡片 cards、「其他」的小卡片 rest；「全部」不分區，卡片照聽牌→即將處置→處置中→明日出關排在一起）。
+    groups（要顯示的股票照分區分組，照聽牌→即將處置→處置中→明日出關→其他；每組 key、label、note、cards，沒有股票的組不放）。
     沒東西可看的（四條路徑都是 0）不列出，也不算進檔數。
     """
     if tab in FILTER_KEYS:   # 舊網址 tab=listed 之類：當成篩選
@@ -578,13 +615,13 @@ def overview(rows: list[dict], tab: str = "all", only: str = "", search: str = "
     if search:
         rows = [row for row in rows if matches(row, search)]
 
-    # 4. 要顯示的：「其他」用小卡片，其餘用一般卡片；「全部」不分區，卡片照 sort_key 排在一起
+    # 4. 要顯示的：照 sort_key 排好，再照分區分組（範本 overview.html 每組一個標題，一檔一列）
     cards = [wall_card(row) for row in rows if tab == "all" or section_of(row) == tab]
-    sections = [{"key": "cards", "cards": [c for c in cards if c["section"] != "rest"]},
-                {"key": "rest", "cards": [c for c in cards if c["section"] == "rest"]}]
+    groups = [{"key": key, "label": label, "note": note, "cards": [c for c in cards if c["section"] == key]}
+              for key, label, note in SECTIONS]
     return {"tab": tab, "only": only, "search": search,
             "counts": counts, "filter_counts": filter_counts, "shown": len(cards),
-            "sections": [s for s in sections if s["cards"]]}
+            "groups": [g for g in groups if g["cards"]]}
 
 
 # ---------- 5. 個股頁「處置紀錄」 ----------
@@ -836,14 +873,12 @@ def announcement_groups(rows: list[dict], trading_days: set[datetime.date]) -> l
 def stock_page(detail: dict) -> dict:
     """個股頁要的全部東西。detail 是 API /stocks/{stock_id} 的回應（日期、時間已換回 date、time）。
 
-    版面（一欄）：狀態 → AI 摘要 → 公開資訊 → 新聞資訊 → 處置進度 → 注意紀錄 → 處置紀錄。
-    注意紀錄、以前的處置、公開資訊都先顯示最近 RECENT_DAYS 天的，更早的收起來（*_recent、*_older）。
-    新聞資訊先顯示當天的（news_today），前幾天的收起來（news_older）。
+    版面（一欄）：狀態 → AI 摘要 → 離處置還差幾次 → 新聞資訊 → 公開資訊 → 注意紀錄 → 處置紀錄。
+    新聞資訊（news）當天的在前；公開資訊（announcements，一天一組）、注意紀錄（notices）、以前的處置（past）新的在前。
     """
     day, row, days = detail["trade_date"], detail["card"], detail["trading_days"]
     history = {h["trade_date"]: h for h in detail["notice_history"]}
     punishments = detail["punish_history"]
-    since = day - datetime.timedelta(days=RECENT_DAYS - 1)
 
     # 四條路徑：進度、計入的日期、今天達標或差 1 次
     paths = []
@@ -865,34 +900,27 @@ def stock_page(detail: dict) -> dict:
                          [(p["period_start"], p["period_end"]) for p in punishments])
     log = notice_log(cells, history)   # 新的在前
 
-    groups = announcement_groups(detail["announcements"], set(days))
-    older_groups = [g for g in groups if g["day"] < since]
+    # 新聞資訊：當天的先列，前幾天的接在後面（sorted 是穩定排序，同一天裡照 API 的順序）
+    news = [news_item(n) for n in sorted(detail.get("news") or [], key=lambda n: n.get("news_date") != day)]
     return {
         "day": day,
         "card": row,
         "wall": wall_card(row),
-        "recent_days": RECENT_DAYS,
+        "news_days": NEWS_DAYS,
         "ai_summary": ai_summary_box(detail.get("ai_summary")),   # 卡片 AI 摘要；還沒寫、沒通過檢查的是 None（網頁顯示說明）
-        # 新聞資訊：當天的先列，前幾天的收起來
-        "news_total": len(detail.get("news") or []),
-        "news_today": [news_item(n) for n in detail.get("news") or [] if n.get("news_date") == day],
-        "news_older": [news_item(n) for n in detail.get("news") or [] if n.get("news_date") != day],
+        "news": news,
         # 公開資訊
         "announcement_total": len(detail["announcements"]),
-        "announcements_recent": [g for g in groups if g["day"] >= since],
-        "announcements_older": older_groups,
-        "announcements_older_count": sum(len(g["items"]) for g in older_groups),
+        "announcements": announcement_groups(detail["announcements"], set(days)),
         # 注意紀錄
         "notice_total": len(log),
-        "notices_recent": [n for n in log if n["day"] >= since],
-        "notices_older": [n for n in log if n["day"] < since],
+        "notices": log,
         # 處置紀錄
         "timeline": steps,
         "has_punishment": bool(steps or past),
         "show_glossary": any(s.kind == "seal" for s in steps) or bool(past),   # 有處置內容才需要解釋預收、撮合
-        "past_recent": [past_step(p) for p in past if p["period_end"] >= since],   # 處置期間碰到最近 RECENT_DAYS 天的
-        "past_older": [past_step(p) for p in past if p["period_end"] < since],
-        # 處置進度
+        "past": [past_step(p) for p in past],   # API 已照公布日新的在前
+        # 離處置還差幾次
         "paths": paths,
         "cells": cells,
         "legend": cell_legend(cells),
@@ -1049,9 +1077,11 @@ def industry_rows(rows: list[dict]) -> dict:
     rows = [r for r in rows if r["companies"]]   # 只剩下市公司的產業（現在 0 家）不列
     ranked = sorted(rows,
                     key=lambda r: (-r["listed"] / r["companies"], -r["companies"], r["industry_code"]))
-    items = [{"name": INDUSTRY_NAMES.get(r["industry_code"], f"產業 {r['industry_code']}"),
-              "rate": rate(r["listed"], r["companies"]), "listed": r["listed"], "companies": r["companies"]} for r in ranked]
     total_listed, total_companies = sum(r["listed"] for r in rows), sum(r["companies"] for r in rows)
+    # above：比全體上市公司高（用沒四捨五入的比例比，4.4 和 3.6 都顯示 4 時照樣分得出高低）
+    items = [{"name": INDUSTRY_NAMES.get(r["industry_code"], f"產業 {r['industry_code']}"),
+              "rate": rate(r["listed"], r["companies"]), "listed": r["listed"], "companies": r["companies"],
+              "above": r["listed"] * total_companies > total_listed * r["companies"]} for r in ranked]
     return {
         "rows": items[:INDUSTRY_ROWS],
         "more": items[INDUSTRY_ROWS:],

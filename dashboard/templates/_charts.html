@@ -3,9 +3,9 @@
    line(c, label)    折線圖：c 是 charts.line_chart() 的結果
    columns(c, label) 直條圖：c 是 charts.column_chart() 的結果
    label：整張圖的說明（role="img" 的 aria-label，讀螢幕軟體唸這句）。
-   顏色用 class（.ln-accent、.ln-seal…），style.css 換成顏色變數，深色模式跟著換。
+   顏色用 class（.ln-accent、.ln-seal…），style.css 換成顏色變數。
 
-   點一下看數字（網頁沒有 JavaScript，用 CSS 做）：每天（每週）一塊看不見的區域（.pt），點到或滑鼠移上去時（:focus、:hover）
+   點一下看數字（不靠 JavaScript，用 CSS 做）：每天（每週）一塊看不見的區域（.pt），點到或滑鼠移上去時（:focus、:hover）
    顯示那天的直線、每條線上的點和說明卡片（.tip）；點別的地方就收起來。tabindex="-1"：點得到，但不是 Tab 停點
    （一張圖上百天，逐日都是 Tab 停點的話鍵盤要按上百次）。.pt 放在最後面畫，卡片才會蓋在線和其他點上面。
    .tip-card 的 left／right：卡片在直線的哪一邊（手機上放大卡片時，從靠直線的那一角放大）。

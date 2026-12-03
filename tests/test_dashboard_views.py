@@ -6,7 +6,8 @@ from tests.web_fixtures import CARDS, DAY, NEXT, card_of, make_card, stats_respo
 
 
 def section_names(page: dict, key: str) -> list[str]:
-    return next(([c["name"] for c in s["cards"]] for s in page["sections"] if s["key"] == key), [])
+    """key="cards"：「其他」以外的各組接在一起；其他 key：那一組。"""
+    return [c["name"] for g in page["groups"] if (g["key"] != "rest" if key == "cards" else g["key"] == key) for c in g["cards"]]
 
 
 # ---------- 總覽 ----------
@@ -18,7 +19,8 @@ def test_tabs_add_up_to_all():
 
 def test_all_tab_is_not_grouped_but_follows_the_stages():
     page = views.overview([dict(c) for c in CARDS])
-    assert [s["key"] for s in page["sections"]] == ["cards", "rest"]          # 卡片在一起，「其他」的清單在後面
+    assert [g["key"] for g in page["groups"]] == ["one", "soon", "leave_tomorrow", "rest"]   # 照階段分組，沒有股票的組（處置中）不放
+    assert [g["label"] for g in page["groups"]][0] == "聽牌" and page["groups"][0]["note"] == views.TAB_NOTES["one"]
     assert section_names(page, "cards") == ["乙公司", "丁公司", "丙公司"]     # 聽牌 → 即將處置 → 處置中
 
 
@@ -38,7 +40,7 @@ def test_unknown_filter_is_ignored():
 
 def test_quiet_card_is_hidden():
     page = views.overview([dict(c) for c in CARDS])
-    assert "戊公司" not in [c["name"] for s in page["sections"] for c in s["cards"]]
+    assert "戊公司" not in [c["name"] for g in page["groups"] for c in g["cards"]]
 
 
 def test_announced_disposition_shows_its_dates():
@@ -83,7 +85,7 @@ def test_stock_page_met_today_with_announced_dates():
 
 def test_stock_page_announcements_not_marked_during_session():
     page = views.stock_page(stock_detail(card_of("2222")))
-    items = [a for g in page["announcements_recent"] for a in g["items"]]
+    items = [a for g in page["announcements"] for a in g["items"]]
     assert sorted(a["subject"] for a in items) == ["更正本公司營收公告 US$ 1,000", "盤前公告"]
     assert [a["time"] for a in items] == ["15:26", "08:30"]   # 同一天照 API 給的順序（API 已依時間排好）
     assert not any(a["during_session"] for a in items)   # 15:26 盤後、08:30 盤前都不標
@@ -107,7 +109,7 @@ def test_rest_is_sorted_by_progress():
 
 def test_search_filters_cards_but_keeps_tab_counts():
     page = views.overview([dict(c) for c in CARDS], search="1111")
-    assert [c["stock_id"] for s in page["sections"] for c in s["cards"]] == ["1111"]
+    assert [c["stock_id"] for g in page["groups"] for c in g["cards"]] == ["1111"]
     assert page["counts"]["all"] == views.overview([dict(c) for c in CARDS])["counts"]["all"]   # 分頁數字不跟著搜尋變
 
 

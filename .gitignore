@@ -64,3 +64,4 @@ survey/
 
 # ===== Claude Code 本機設定（不進版控）=====
 .claude/
+task.md

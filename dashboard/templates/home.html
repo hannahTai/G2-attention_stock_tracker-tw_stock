@@ -1,0 +1,57 @@
+{# 首頁（沒有 view 的網址，也就是 /）：全幅報價牆。牆、追蹤框、鎖定小卡都在 static/home.js 畫（canvas），這裡只放外框和資料。
+   牆上的股票＝卡片牆列出的股票（render.home_html 整理好，放在 #home-data 給 home.js 讀）；其他格是裝飾用的代號，不是真的報價。
+   點一檔：右邊（手機在下面）出現小卡，寫狀態、大字、進度、處置資訊；「看個股頁」從下面拉出個股頁（約 60% 高，iframe 載入 embed=1）。
+   沒有 JavaScript 時：看得到主標和到卡片牆的連結。 #}
+{% extends "base.html" %}
+{% block viewport %}, viewport-fit=cover{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="/static/home.css?v={{ static_version['home.css'] }}">{% endblock %}
+{% block body_attrs %} class="home"{% endblock %}
+
+{% block page %}
+<a class="skip" href="#main">跳到主要內容</a>
+<canvas id="feed" aria-hidden="true"></canvas>
+<div class="scanall" aria-hidden="true"></div>
+<div class="grain" id="grain" aria-hidden="true"></div>
+<div class="vignette" aria-hidden="true"></div>
+<div id="tbox" aria-hidden="true"><span class="a"></span><span class="b"></span><span class="c"></span><span class="d"></span><b id="tlabel" hidden></b></div>
+
+<div class="hudtop">
+  {{ nav(current_view, day) }}
+  <span class="clock" data-clock></span>
+</div>
+
+<section class="title" id="main">
+  <button type="button" class="fold-btn" id="foldTitle" aria-expanded="true">收起</button>
+  <h1>注意股，還差幾步？</h1>
+  <p>點一檔被盯上的股票，看它還差幾次會被處置、哪天開始受限。</p>
+  <p class="asof">滾輪或拖曳可以捲動報價牆。<br>資料截至 <span class="mono">{{ roc(day) }}</span> 收盤，每個交易日收盤後更新{% if notice %}<br>{{ notice }}{% endif %}</p>
+  <div class="targets" aria-label="到卡片牆">
+    {% for key, label, color in [("one", "聽牌", "amber"), ("soon", "即將處置", "orange"), ("punish", "處置中", "seal")] %}
+    <a href="?view=wall&amp;tab={{ key }}&amp;date={{ ymd(day) }}" style="--c: var(--{{ color }})"><i></i>{{ label }} {{ counts[key] }}</a>
+    {% endfor %}
+    <a href="?view=wall&amp;date={{ ymd(day) }}" class="all">全部 {{ total }} 檔 →</a>
+  </div>
+</section>
+
+{# 鍵盤、讀螢幕軟體用：牆上每一檔一個連結（平常看不到，Tab 到了才出現）；按下去和點牆上那一格一樣，鎖定並出現小卡 #}
+<nav class="pick" aria-label="牆上的股票">
+  <ul>{% for s in stocks %}<li><a href="?stock={{ s.id }}&amp;date={{ ymd(day) }}&amp;from=home" data-id="{{ s.id }}">{{ s.name }} {{ s.id }}：{{ s.status or s.headline }}</a></li>{% endfor %}</ul>
+</nav>
+
+<aside id="panel" hidden aria-live="polite">
+  <header><span class="code" id="pCode"></span><strong id="pName"></strong><span class="pill" id="pPill"></span><button type="button" class="close" id="pClose" aria-label="解除鎖定">✕</button></header>
+  <canvas id="zoom" width="320" height="140" aria-hidden="true"></canvas>
+  <p class="lead" id="pLead"></p>
+  <p class="ptags" id="pTags"></p>
+  <div class="pprog" id="pProg"></div>
+  <dl class="facts" id="pFacts"></dl>
+  <p class="psum" id="pSum"></p>
+  <a class="pgo" id="pGo" href="#">看個股頁 →</a>
+</aside>
+{% endblock %}
+
+{% block scripts %}
+<script type="application/json" id="home-data">{{ {"day": ymd(day), "stocks": stocks}|tojson }}</script>
+<script src="/static/sheet.js?v={{ static_version['sheet.js'] }}" defer></script>
+<script src="/static/home.js?v={{ static_version['home.js'] }}" defer></script>
+{% endblock %}

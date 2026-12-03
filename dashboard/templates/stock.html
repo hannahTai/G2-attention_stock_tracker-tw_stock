@@ -3,13 +3,14 @@
 {% block title %}{{ wall.name }} {{ wall.stock_id }}・{{ super() }}{% endblock %}
 
 {# 版面：最上面是狀態；下面一欄，由上往下 ——
-     AI 摘要 → 公開資訊 → 新聞資訊（公司和市場說了什麼）→ 處置進度、30 格紀錄（還差幾次）→ 注意紀錄 → 處置紀錄（每一次的細節）
-   注意紀錄、以前的處置、公開資訊先列最近 7 天（views.RECENT_DAYS），更早的收在「顯示更早的…」。
+     AI 摘要 → 離處置還差幾次（四條路徑、30 格紀錄）→ 新聞資訊 → 公開資訊 → 注意紀錄 → 處置紀錄
+   後面四區預設收起來（<details class="sec">，整個標題列都能點），標題旁寫幾則；打開後全部列出，新的在前，裡面不再摺疊。
+   embed：從卡片牆用下方面板（static/sheet.js）打開時，不畫標題列、頁尾和「回總覽」。
    要顯示什麼、怎麼寫都在 views.stock_page 決定，這裡只排版。 #}
 {% block content %}
-<a class="back" href="?{{ back_query }}">‹ 回總覽</a>
+{% if not embed %}<a class="back" href="?{{ back_query }}">‹ {{ back_label }}</a>{% endif %}
 
-{# 最上面：和總覽的卡片同一個版面（名稱｜標籤 → 大字、進度條、資訊列 → 收盤價｜公告），只是字大一點 #}
+{# 最上面：名稱｜標籤 → 大字、進度條、資訊列 → 收盤價 #}
 <div class="hero {{ 'tone-' ~ wall.tone if wall.tone }}">
   <div class="card-head">
     <h2>{{ wall.name }}<span class="code">{{ wall.stock_id }}</span></h2>
@@ -20,7 +21,7 @@
     {{ ui.progress(wall) }}
     {{ ui.facts(wall) }}
   </div>
-  {{ ui.foot(wall, "#announcements") }}
+  {{ ui.foot(wall) }}
 </div>
 
 {# 卡片 AI 摘要（ai_card_summary，經 app_card、API）：沒有摘要（還沒寫、沒通過檢查）就寫一行說明。
@@ -43,49 +44,8 @@
   </div>
 </section>
 
-<section class="block" id="announcements">
-  <h3>公開資訊 <span class="muted">近 30 個交易日</span></h3>
-  <div class="box day-list">
-    {% for g in announcements_recent %}{% include "_announcement_day.html" %}{% else %}
-    <p class="muted small day-none">{{ '近 %d 天沒有公告' % recent_days if announcement_total else '近 30 個交易日沒有重大訊息' }}</p>
-    {% endfor %}
-    {% if announcements_older %}
-    {% call ui.fold("顯示更早的 %d 則" % announcements_older_count) %}
-      {% for g in announcements_older %}{% include "_announcement_day.html" %}{% endfor %}
-    {% endcall %}
-    {% endif %}
-  </div>
-</section>
-
-{# 新聞資訊（app_stock_news，經 API；來源 FinMind TaiwanStockNews）：近幾天的新聞，新的在前；
-   先列當天的，前幾天的收在「顯示前幾天的…」；
-   一則一列：標題連結，下面一行媒體・日期；同一件事只列最早的那則，後面寫也報這件事的其他媒體 #}
-{% macro news_list(items) -%}
-<ul class="news">
-  {% for n in items %}
-  <li>{{ ui.ext_link(n) }}
-    <span class="news-meta">{{ n.source }}{% if n.date %}・<span class="mono">{{ n.date }}</span>{% endif %}{% if n.also %}・也有 {{ n.also }} 報導{% endif %}</span></li>
-  {% endfor %}
-</ul>
-{%- endmacro %}
-<section class="block" id="news">
-  <h3>新聞資訊 <span class="muted">近 {{ recent_days }} 天</span></h3>
-  <div class="box">
-    {% if news_today %}
-    {{ news_list(news_today) }}
-    {% else %}
-    <p class="muted small">{{ md(day) }} {{ '沒有新聞' if news_total else '和前幾天都沒有新聞' }}</p>
-    {% endif %}
-    {% if news_older %}
-    {% call ui.fold("顯示前幾天的 %d 則" % news_older|length) %}
-      {{ news_list(news_older) }}
-    {% endcall %}
-    {% endif %}
-  </div>
-</section>
-
 <section class="block">
-  <h3>處置進度</h3>
+  <h3>離處置還差幾次</h3>
   <div class="box">
     <p class="note side-note">「日」都是交易日；格子上的日期是計入的那天。</p>
     <div class="paths">
@@ -121,6 +81,41 @@
   </div>
 </section>
 
+{# 新聞資訊（app_stock_news，經 API；來源 FinMind TaiwanStockNews）：近幾天的新聞，當天的在前、前幾天的接在後面；
+   一則一列：標題連結，下面一行媒體・日期；同一件事只列最早的那則，後面寫也報這件事的其他媒體 #}
+{% macro news_list(items) -%}
+<ul class="news">
+  {% for n in items %}
+  <li>{{ ui.ext_link(n) }}
+    <span class="news-meta">{{ n.source }}{% if n.date %}・<span class="mono">{{ n.date }}</span>{% endif %}{% if n.also %}・也有 {{ n.also }} 報導{% endif %}</span></li>
+  {% endfor %}
+</ul>
+{%- endmacro %}
+<section class="block" id="news">
+  <details class="sec">
+    <summary><h3>新聞資訊 <span class="muted">近 {{ news_days }} 天{% if news %}・{{ news|length }} 則{% endif %}</span></h3><span class="chev" aria-hidden="true"></span></summary>
+    <div class="sec-body">
+  <div class="box">
+    {% if news %}{{ news_list(news) }}
+    {% else %}<p class="muted small">近 {{ news_days }} 天沒有新聞</p>{% endif %}
+  </div>
+    </div>
+  </details>
+</section>
+
+<section class="block" id="announcements">
+  <details class="sec">
+    <summary><h3>公開資訊 <span class="muted">近 30 個交易日{% if announcement_total %}・{{ announcement_total }} 則{% endif %}</span></h3><span class="chev" aria-hidden="true"></span></summary>
+    <div class="sec-body">
+  <div class="box day-list">
+    {% for g in announcements %}{% include "_announcement_day.html" %}{% else %}
+    <p class="muted small day-none">近 30 個交易日沒有重大訊息</p>
+    {% endfor %}
+  </div>
+    </div>
+  </details>
+</section>
+
 {# 注意紀錄：近 30 個營業日每次被列的那天，新的在前；原因全文都收著，點那一列才展開 #}
 {% macro notice_row(n) %}
 {% call ui.day_row(n.date, n.weekday) %}
@@ -135,20 +130,19 @@
 {% endcall %}
 {% endmacro %}
 <section class="block">
-  <h3>注意紀錄 <span class="muted">近 30 個交易日 {{ notice_total }} 次</span></h3>
+  <details class="sec">
+    <summary><h3>注意紀錄 <span class="muted">近 30 個交易日 {{ notice_total }} 次</span></h3><span class="chev" aria-hidden="true"></span></summary>
+    <div class="sec-body">
   <div class="box day-list">
-    {% for n in notices_recent %}{{ notice_row(n) }}{% else %}
-    <p class="muted small day-none">{{ '近 %d 天沒有被列注意' % recent_days if notices_older else '近 30 個交易日沒有被列注意。' }}</p>
+    {% for n in notices %}{{ notice_row(n) }}{% else %}
+    <p class="muted small day-none">近 30 個交易日沒有被列注意。</p>
     {% endfor %}
-    {% if notices_older %}
-    {% call ui.fold("顯示更早的 %d 次" % notices_older|length) %}
-      {% for n in notices_older %}{{ notice_row(n) }}{% endfor %}
-    {% endcall %}
-    {% endif %}
   </div>
+    </div>
+  </details>
 </section>
 
-{# 處置紀錄：一定顯示。現在這次（或已公布的這次）在 timeline，出關日寫在同一列下面；以前的處置灰色列在下面 #}
+{# 處置紀錄：預設收起來，標題旁寫現在這次的日期（沒有就寫「無」或以前處置幾次）。現在這次（或已公布的這次）在 timeline，出關日寫在同一列下面；以前的處置灰色列在下面 #}
 {% macro step_list(steps) %}
 <ol class="timeline">
   {% for step in steps %}
@@ -160,10 +154,11 @@
 </ol>
 {% endmacro %}
 <section class="block">
-  {# 標題右邊：「預收、撮合是什麼？」，點了在下面跳出小框說明（有處置內容才需要） #}
-  <div class="block-head">
-    <h3>處置紀錄</h3>
-    {% if show_glossary %}
+  <details class="sec">
+    <summary><h3>處置紀錄 <span class="muted">{% if timeline %}{{ timeline[0].when }}・{{ timeline[0].text|truncate(16, true, '…', 0) }}{% elif not has_punishment %}無{% else %}以前處置 {{ past|length }} 次{% endif %}</span></h3><span class="chev" aria-hidden="true"></span></summary>
+    <div class="sec-body">
+  <div class="box">
+      {% if show_glossary %}
     <details class="glossary">
       <summary>預收、撮合是什麼？</summary>
       <div class="glossary-pop">
@@ -173,24 +168,20 @@
       </div>
     </details>
     {% endif %}
-  </div>
-  <div class="box">
+
     {% if timeline %}
     {{ step_list(timeline) }}
     {% endif %}
     {% if not has_punishment %}<p class="muted">無</p>{% endif %}
 
-    {% if past_recent %}
+    {% if past %}
     <div class="past-list">
       <p class="small muted">其他處置</p>
-      {{ step_list(past_recent) }}
+      {{ step_list(past) }}
     </div>
-    {% elif past_older and not timeline %}
-    <p class="muted small">近 {{ recent_days }} 天沒有處置</p>
-    {% endif %}
-    {% if past_older %}
-    {% call ui.fold("顯示更早的 %d 次" % past_older|length) %}{{ step_list(past_older) }}{% endcall %}
     {% endif %}
   </div>
+    </div>
+  </details>
 </section>
 {% endblock %}

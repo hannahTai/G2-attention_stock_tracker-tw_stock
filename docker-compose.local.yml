@@ -31,7 +31,7 @@ services:
   web:
     <<: *code
     command: ["uvicorn", "dashboard.app:app", "--host", "0.0.0.0", "--port", "8502", "--reload",
-              "--reload-dir", "dashboard", "--reload-dir", "common", "--reload-include", "*.html", "--reload-include", "*.css"]
+              "--reload-dir", "dashboard", "--reload-dir", "common", "--reload-include", "*.html", "--reload-include", "*.css", "--reload-include", "*.js"]
     environment:
       WATCHFILES_FORCE_POLLING: "true"   # uvicorn --reload 用輪詢看檔案有沒有變
       SHOW_DATE_PICKER: "1"              # 開發時顯示交易日選單（上線的網站不顯示）

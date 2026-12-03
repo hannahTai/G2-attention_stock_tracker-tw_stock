@@ -11,54 +11,30 @@
         綠 ok       ＝ 當天出關、恢復交易
         藍 accent   ＝ 連結、會累計的款次、注意股標籤
       公開資訊的類別標籤另外分 5 色（.ann-cat，見 views.CLAUSE_GROUPS）。其他文字一律用墨色、灰色，重要程度靠字級和粗細分。
-      卡片的顏色（上緣色條）和主要狀態的色塊（.pill）同色；次要的狀態用小框（.sub-tag），公告的盤中、更正用有顏色的字（.flag）。
-   3. 一樣的東西放一樣的位置：每張卡片都是 名稱｜狀態 → 大字 → 進度條 → 資訊列 → 底部（收盤價｜公告）。
-   4. 預設只顯示重要的，其他收起來（「其他」用矮卡片、個股頁的列表先列最近 7 天、全文要點開）。
+      卡片牆的分組標題、列前的小圓點和主要狀態同色；次要的狀態用小框（.sub-tag），公告的盤中、更正用有顏色的字（.flag）。
+   3. 一樣的東西放一樣的位置：卡片牆每一列都是 股票｜狀態 → 細節（進度條或處置資訊）→ 收盤。
+   4. 預設只顯示重要的，其他收起來（個股頁後四區先收起來、全文要點開）。
    5. 用一般人聽得懂的話：寫「這次會算進處置次數」，不寫「is_counted」。
-   6. 字要看得清楚：內文 15px；灰字和背景的對比至少 4.5:1（WCAG AA）；深色模式同樣檢查。
+   6. 字要看得清楚：內文 15px；灰字和背景的對比至少 4.5:1（WCAG AA）。
 
    順序：顏色和字型（token）→ 整頁 → 共用版面 → 共用元件 → 總覽 → 個股頁 → 卡片牆／統計切換 → 統計頁 → 手機
    ===================================================================== */
 
 /* ---------- 顏色和字型：只在這裡定義，下面都用 var(--xxx) ---------- */
 :root {
-  --bg: #f3f5f8; --surface: #ffffff; --sunk: #e8ecf2; --line: #d5dbe4;
-  --ink: #16202e; --muted: #4f5b6c; --faint: #646e7e;
-  --accent: #1f4e8c; --accent-soft: #e3ecf8;
-  --seal: #b3261e; --seal-soft: #fbe9e7;
-  --amber: #9a5800; --amber-soft: #fdf0d9;
-  --ok: #1d6b45; --ok-soft: #e2f2e9;
-  --violet: #6a3fa0; --violet-soft: #efe8f8;
-  --orange: #c2410c; --orange-soft: #fdeadc;   /* 即將處置：介於聽牌（琥珀）和處置中（紅）之間 */
-  --cell-on: #1f4e8c; --cell-reset: #9fb7d9;
-  --shadow: 0 6px 20px rgb(0 0 0 / .14);   /* 浮在內容上面的小框（分頁說明、預收撮合說明） */
-  --f-body: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
-  --f-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;   /* Consolas：Windows 字型還沒載入時不要變成襯線字 */
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #0f141b; --surface: #171e28; --sunk: #1e2632; --line: #2b3544;
-    --ink: #e6ebf2; --muted: #b0b9c6; --faint: #8994a5;
-    --accent: #7fa8e6; --accent-soft: #1c2a40;
-    --seal: #ff8a80; --seal-soft: #3a1d1c;
-    --amber: #f2b356; --amber-soft: #3a2b14;
-    --ok: #6fcf9b; --ok-soft: #163327;
-    --violet: #c3a6f0; --violet-soft: #2a2140;
-    --orange: #f2965e; --orange-soft: #3a2316;
-    --cell-on: #7fa8e6; --cell-reset: #3d5679;
-    color-scheme: dark;
-  }
-}
-:root[data-theme="dark"] {
-  --bg: #0f141b; --surface: #171e28; --sunk: #1e2632; --line: #2b3544;
-  --ink: #e6ebf2; --muted: #b0b9c6; --faint: #8994a5;
+  /* 監控風：固定深色（不跟系統切換淺色），方角、細線、等寬標籤 */
+  --bg: #0b1016; --surface: #101821; --sunk: #16202b; --line: #1d2836; --grid: #18222e;
+  --ink: #e6ebf2; --muted: #c6cdd8; --faint: #a3adbc; --hud: #dfe7f1;
   --accent: #7fa8e6; --accent-soft: #1c2a40;
   --seal: #ff8a80; --seal-soft: #3a1d1c;
   --amber: #f2b356; --amber-soft: #3a2b14;
   --ok: #6fcf9b; --ok-soft: #163327;
   --violet: #c3a6f0; --violet-soft: #2a2140;
-  --orange: #f2965e; --orange-soft: #3a2316;
+  --orange: #f2965e; --orange-soft: #3a2316;   /* 即將處置：介於聽牌（琥珀）和處置中（紅）之間 */
   --cell-on: #7fa8e6; --cell-reset: #3d5679;
+  --shadow: 0 6px 20px rgb(0 0 0 / .4);
+  --f-body: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;   /* Consolas：Windows 字型還沒載入時不要變成襯線字 */
   color-scheme: dark;
 }
 
@@ -70,17 +46,18 @@ li { margin: 0; }
 
 /* ---------- 共用版面 ---------- */
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }   /* 有 display 的元件（.pill 之類）加上 hidden 照樣藏起來 */
 /* 寬螢幕：整頁佔畫面寬的 80%，最寬 1320px（太寬一行字太長、版面空）；窄螢幕用滿、左右留 16px */
 .wrap { font-family: var(--f-body); font-size: 15px; line-height: 1.65; margin: 0 auto;
   padding-block: 24px 48px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
 @media (min-width: 960px) { .wrap { max-width: min(80vw, 1320px); } }
 a { color: var(--accent); }
 p { margin: 0; }
-a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+a:focus-visible, summary:focus-visible { outline: 2px solid var(--hud); outline-offset: 2px; }
 /* 畫面上看不到、讀螢幕軟體唸得到 */
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 /* 跳到主要內容：平常藏著，用 Tab 移到它才出現在左上角 */
-.skip { position: absolute; left: 16px; top: -48px; z-index: 30; padding: 6px 12px; border-radius: 6px; background: var(--ink); color: var(--surface); }
+.skip { position: absolute; left: 16px; top: -48px; z-index: 30; padding: 6px 12px; border-radius: 2px; background: var(--ink); color: var(--surface); }
 .skip:focus-visible { top: 8px; }
 .mono { font-family: var(--f-mono); font-variant-numeric: tabular-nums; }
 .num { font-variant-numeric: tabular-nums; }   /* 次數（「2 / 3 次」）：一般字型、數字等寬；等寬字型會把空格和「次」拉很開 */
@@ -94,32 +71,32 @@ header.top h1 a { color: inherit; text-decoration: none; }
 header.top .sub { color: var(--muted); font-size: 13px; margin-top: 2px; }
 .top-right { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 /* 搜尋框：和交易日選單同高、同樣的框；按 Enter 送出（沒有按鈕，網頁沒有 JavaScript 也能用） */
-.search input { font: inherit; font-size: 13px; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; width: 180px; }
+.search input { font: inherit; font-size: 13px; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 2px; padding: 4px 10px; width: 180px; }
 .search input::placeholder { color: var(--faint); }
 .search input:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
 .search-note { font-size: 13px; color: var(--muted); margin: 0 0 12px; }
 /* 交易日選單：網頁沒有 JavaScript，所以用 <details> 做下拉清單，每個日期是一個連結 */
 .datepick { position: relative; font-size: 13px; color: var(--muted); }
-.datepick > summary { color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; }
+.datepick > summary { color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 2px; padding: 4px 10px; }
 .datepick > summary::after { content: " ▾"; color: var(--muted); }
-.datepick-list { position: absolute; right: 0; z-index: 10; margin-top: 4px; max-height: 320px; overflow: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 4px 0; min-width: 120px; }
+.datepick-list { position: absolute; right: 0; z-index: 10; margin-top: 4px; max-height: 320px; overflow: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 2px; padding: 4px 0; min-width: 120px; }
 .datepick-list a { display: block; padding: 4px 14px; color: var(--ink); text-decoration: none; }
 .datepick-list a:hover { background: var(--sunk); }
 .datepick-list a[aria-current="date"] { font-weight: 700; color: var(--accent); }
-.banner { background: var(--amber-soft); color: var(--ink); border-radius: 8px; padding: 8px 14px; margin-bottom: 16px; font-size: 14px; }
+.banner { background: var(--amber-soft); color: var(--ink); border-radius: 2px; padding: 8px 14px; margin-bottom: 16px; font-size: 14px; }
 .foot { margin-top: 40px; color: var(--faint); font-size: 13px; display: grid; gap: 4px; }
-.empty { color: var(--muted); background: var(--surface); border: 1px dashed var(--line); border-radius: 8px; padding: 24px; text-align: center; }
+.empty { color: var(--muted); background: var(--surface); border: 1px dashed var(--line); border-radius: 2px; padding: 24px; text-align: center; }
 
 /* ---------- 共用元件 ---------- */
 /* 狀態標籤（總覽卡片、個股頁最上面共用，放在名稱那一列的右邊）：主要狀態用色塊 .pill（即將處置、處置中、聽牌、明日出關）靠最右邊，
    次要的用小框 .sub-tag（細框、同色字、不填底）排在左邊，一看就分得出主次。
    有顏色的字 .flag 給公告的盤中、更正和處置進度的「差 1 次」用 */
 .card-tags { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px; flex-shrink: 0; max-width: 65%; }
-.sub-tag { display: inline-block; font-size: 12px; line-height: 1.45; padding: 0 6px; border: 1px solid currentColor; border-radius: 5px; white-space: nowrap; font-weight: 500; }
+.sub-tag { display: inline-block; font-size: 12px; line-height: 1.45; padding: 0 6px; border: 1px solid currentColor; border-radius: 2px; white-space: nowrap; font-weight: 500; }
 .sub-tag.amber { color: var(--amber); } .sub-tag.ok { color: var(--ok); } .sub-tag.seal { color: var(--seal); }
 .sub-tag.acc { color: var(--accent); }
 .sub-tag.mut { color: var(--muted); border-color: var(--line); }
-.pill { display: inline-block; font-size: 13px; line-height: 1.5; border-radius: 5px; padding: 0 8px; font-weight: 500; white-space: nowrap; vertical-align: 1px; }
+.pill { display: inline-block; font-size: 13px; line-height: 1.5; border-radius: 2px; padding: 0 8px; font-weight: 500; white-space: nowrap; vertical-align: 1px; }
 .pill.orange { background: var(--orange); color: var(--surface); }   /* 即將處置：實心，最急 */
 .pill.seal { background: var(--seal-soft); color: var(--seal); }
 .pill.amber { background: var(--amber-soft); color: var(--amber); }
@@ -140,9 +117,9 @@ header.top .sub { color: var(--muted); font-size: 13px; margin-top: 2px; }
 .bar { display: inline-flex; gap: 3px; }
 .bar i { width: 28px; height: 8px; border: 1px solid var(--cell-on); border-radius: 2px; }
 .bar i.on { background: var(--cell-on); }
-/* 聽牌卡片（tone-amber）的進度條用琥珀，和上緣色條、大字、標籤同色；其他地方維持藍色 */
-.card.tone-amber .bar i, .hero.tone-amber .bar i { border-color: var(--amber); }
-.card.tone-amber .bar i.on, .hero.tone-amber .bar i.on { background: var(--amber); }
+/* 聽牌（tone-amber）的個股頁最上面，進度條用琥珀，和上緣色條、大字、標籤同色；其他地方維持藍色 */
+.hero.tone-amber .bar i { border-color: var(--amber); }
+.hero.tone-amber .bar i.on { background: var(--amber); }
 
 /* 資訊列：左邊標籤、右邊內容 */
 .facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 12px; margin: 0; font-size: 14px; }
@@ -153,18 +130,18 @@ header.top .sub { color: var(--muted); font-size: 13px; margin-top: 2px; }
 .code { font-family: var(--f-mono); font-size: .8em; font-weight: 500; color: var(--muted); margin-left: 6px; }
 .card-head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
 
-/* 可以點開的 <details>：預設的 summary 是藍色小字（「顯示更早的…」）；
+/* 可以點開的 <details>：預設的 summary 是藍色小字（統計頁的「其他 N 款」之類）；
    做成別的樣子的（交易日選單、說明、公告、注意紀錄）拿掉三角形，各自的樣子寫在各自那段 */
 details summary { cursor: pointer; color: var(--accent); font-size: 13px; }
 .datepick > summary, .glossary > summary, .ann-full > summary, .log > summary { list-style: none; }
 .datepick > summary::-webkit-details-marker, .glossary > summary::-webkit-details-marker,
 .ann-full > summary::-webkit-details-marker, .log > summary::-webkit-details-marker { display: none; }
 /* 公告、注意紀錄整列可以點：點了不留框，用鍵盤（Tab）時才畫框 */
-.ann-full > summary, .log > summary { border-radius: 4px; }
+.ann-full > summary, .log > summary { border-radius: 2px; }
 .ann-full > summary:focus, .log > summary:focus { outline: none; }
 .ann-full > summary:focus-visible, .log > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 /* 公告全文常有用空白排的表格：不自動換行，表格欄位才對得齊；太寬就在框裡左右捲 */
-details pre { white-space: pre; overflow: auto; font-family: var(--f-mono); font-size: 12px; line-height: 1.7; color: var(--ink); margin: 8px 0 0; background: var(--sunk); padding: 12px 14px; border-radius: 6px; max-height: 420px; tab-size: 4; }
+details pre { white-space: pre; overflow: auto; font-family: var(--f-mono); font-size: 12px; line-height: 1.7; color: var(--ink); margin: 8px 0 0; background: var(--sunk); padding: 12px 14px; border-radius: 2px; max-height: 420px; tab-size: 4; }
 .more > summary { padding: 12px 0 4px; }
 
 /* 箭頭：朝右＝收著（像 >）、點開朝下；公告和注意紀錄共用 */
@@ -172,13 +149,13 @@ details pre { white-space: pre; overflow: auto; font-family: var(--f-mono); font
 .ann-full[open] .chev, .log[open] .chev { transform: translateY(-3px) rotate(45deg); }
 .ann-full > summary:hover .chev, .log > summary:hover .chev { border-color: var(--accent); }
 
-/* 卡片的顏色（上緣色條；卡片、個股頁最上面都用）跟著主要標籤（views.wall_card 的 tone）：
+/* 個股頁最上面的顏色（上緣色條）跟著主要標籤（views.wall_card 的 tone）：
    順序照階段變色：tone-amber＝聽牌 → tone-orange＝即將處置（整圈框）→ tone-seal＝處置中（紅）→ tone-violet＝明日出關；沒有主要標籤的不上色
-   寫成 .card.tone-xxx（兩個 class），才不會被後面 .card { border } 蓋掉 */
-.card.tone-orange, .hero.tone-orange { border: 1px solid var(--orange); border-top: 4px solid var(--orange); }
-.card.tone-seal, .hero.tone-seal { border-top: 4px solid var(--seal); }
-.card.tone-amber, .hero.tone-amber { border-top: 4px solid var(--amber); }
-.card.tone-violet, .hero.tone-violet { border-top: 4px solid var(--violet); }
+   寫成 .hero.tone-xxx（兩個 class），才不會被後面 .hero { border } 蓋掉 */
+.hero.tone-orange { border: 1px solid var(--orange); border-top: 4px solid var(--orange); }
+.hero.tone-seal { border-top: 4px solid var(--seal); }
+.hero.tone-amber { border-top: 4px solid var(--amber); }
+.hero.tone-violet { border-top: 4px solid var(--violet); }
 
 /* ---------- 總覽 ---------- */
 /* 分頁：底線式（篩選，不是按鈕）；圓點顏色和卡片同一套意思。太窄時換行，不用左右滑：左右滑（overflow）會把 ⓘ 的說明框裁掉 */
@@ -200,7 +177,7 @@ details pre { white-space: pre; overflow: auto; font-family: var(--f-mono); font
 .info { position: relative; font-size: 13px; font-weight: 400; color: var(--faint); cursor: help; }
 .info:hover, .tabs a:focus-visible .info { color: var(--accent); }
 .info .tip { display: none; position: absolute; left: 50%; top: calc(100% + 6px); transform: translateX(-30%); z-index: 20;
-             width: max-content; max-width: min(340px, 80vw); padding: 6px 10px; border-radius: 6px; font-size: 13px; line-height: 1.5;
+             width: max-content; max-width: min(340px, 80vw); padding: 6px 10px; border-radius: 2px; font-size: 13px; line-height: 1.5;
              background: var(--ink); color: var(--surface); box-shadow: var(--shadow); white-space: normal; }   /* 分頁文字不換行，說明框要改回可以換行 */
 .info:hover .tip, .tabs a:focus-visible .tip { display: block; }
 .tabs a:last-child .tip { left: auto; right: 0; transform: none; }   /* 最右邊的分頁：說明框往左展開，不超出畫面 */
@@ -215,51 +192,24 @@ details pre { white-space: pre; overflow: auto; font-family: var(--f-mono); font
 .chip.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .chip.on .count { color: var(--accent); }
 
-.sec { margin-bottom: 32px; }
-.sec + .sec { padding-top: 4px; }
-.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
-/* 直向 flex：同一列卡片等高，底部（.card-foot）用 margin-top: auto 推到最底，整列對齊。
-   滑鼠移上去：底色染一點卡片狀態的顏色（和上緣色條同色系，只混 6%）；顏色放在 --hover，沒有狀態的卡片用灰 */
-.card { position: relative; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px 10px; display: flex; flex-direction: column; gap: 12px;
-  --hover: var(--faint); transition: background-color .15s; }
-.card.tone-amber { --hover: var(--amber); }
-.card.tone-orange { --hover: var(--orange); }
-.card.tone-seal { --hover: var(--seal); }
-.card.tone-violet { --hover: var(--violet); }
-.card:hover { background: color-mix(in srgb, var(--hover) 6%, var(--surface)); }
-.card h3 { font-size: 17px; margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.card h3 a { color: inherit; text-decoration: none; }
-.card h3 a::after { content: ""; position: absolute; inset: 0; }   /* 整張卡片都可以點 */
-/* 鍵盤移到卡片的連結：框畫在整張卡片上（h3 會把超出的字切掉，框畫在連結上會被切一半） */
-.card h3 a:focus-visible { outline: none; }
-.card:has(h3 a:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
-.card .card-head { align-items: center; }
 .card-body { display: grid; gap: 6px; align-content: start; }
-/* 聽牌、即將處置、處置中的卡片在不同區，格線不會自動拉齊；中段給同一個最小高度（放得下大字＋標籤＋兩列資訊），每張卡片一樣高 */
-.cards:not(.cards-sm) .card-body { min-height: 122px; }
 .card-body .facts { margin-top: 4px; }
 .progress { display: grid; gap: 4px; margin-top: 2px; }
-/* 卡片上的進度條撐滿卡片寬：格子平分（30 日內那條有 12 格，固定寬會超出卡片），最寬 28px */
+/* 個股頁最上面的進度條撐滿寬：格子平分（30 日內那條有 12 格，固定寬會超出卡片），最寬 28px */
 .progress .bar { display: flex; }
 .progress .bar i { flex: 1 1 0; width: auto; max-width: 28px; min-width: 0; }
 .progress-label { margin: 0; font-size: 13px; color: var(--faint); }
-/* 底部：細線隔開，左收盤價、右公告；每張卡片都有，高度不同的卡片底部也對齊 */
+/* 底部：細線隔開，左收盤價（個股頁最上面） */
 .card-foot { margin-top: auto; padding-top: 8px; border-top: 1px solid var(--line); display: flex; justify-content: space-between; align-items: baseline; gap: 8px;
   font-size: 13px; color: var(--faint); }
 .card-foot .mono { color: var(--muted); }
 /* 收盤價旁邊的漲跌幅：台股習慣漲紅、跌綠（借用處置的紅、出關的綠）；選擇器要比上一行具體，不然會被蓋成灰色 */
 .card-foot .chg { margin-left: 8px; } .card-foot .chg.up { color: var(--seal); font-weight: 600; } .card-foot .chg.down { color: var(--ok); font-weight: 600; }
-.ann-link { position: relative; z-index: 1; color: var(--muted); text-decoration: none; }
-.ann-link:hover { color: var(--accent); text-decoration: underline; }
-/* 「其他」（差 2 次以上）：同一種卡片、同樣寬（和上面的卡片對齊），只是矮一點——內距、間距、字小一點 */
-.sec-rest { margin-top: 14px; }
-.cards-sm .card { padding: 10px 12px 8px; gap: 8px; }
-.cards-sm .big.quiet { font-size: 18px; }
 
 /* ---------- 個股頁 ---------- */
 .back { display: inline-block; margin-bottom: 12px; font-size: 14px; color: var(--muted); text-decoration: none; }
 .back:hover { color: var(--accent); }
-.hero { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; display: grid; gap: 10px; margin-bottom: 28px; }
+.hero { background: var(--surface); border: 1px solid var(--line); border-radius: 2px; padding: 18px 20px; display: grid; gap: 10px; margin-bottom: 28px; }
 .hero h2 { font-size: 26px; margin: 0; }
 .hero .big { font-size: 34px; }
 .hero .big.quiet { font-size: 26px; }
@@ -271,7 +221,7 @@ details pre { white-space: pre; overflow: auto; font-family: var(--f-mono); font
 .block > h3, .block-head > h3 { font-size: 18px; margin: 0 0 10px; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
 .block > h3 .muted, .block-head > h3 .muted { font-size: 13px; font-weight: 400; }
 .block-head { position: relative; display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.box { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 18px; display: grid; gap: 6px; }
+.box { background: var(--surface); border: 1px solid var(--line); border-radius: 2px; padding: 14px 18px; display: grid; gap: 6px; }
 
 /* AI 摘要：一段白話，下面列用到的新聞（標題連結＋來源、日期）。框和其他區塊一樣，不另外加色條（上面的卡片已經有狀態色條） */
 .ai-text { margin: 0; font-size: 15px; line-height: 1.8; color: var(--ink); }
@@ -287,7 +237,7 @@ details pre { white-space: pre; overflow: auto; font-family: var(--f-mono); font
 .day-row:last-child { border-bottom: 0; }
 .day-date { display: grid; align-content: start; line-height: 1.35; }
 .day-date .mono { font-weight: 600; }
-.day-none { margin: 0; padding-block: 12px; border-bottom: 1px solid var(--line); }   /* 最近 7 天沒有東西時的一行字，下面接「顯示更早的…」 */
+.day-none { margin: 0; padding-block: 12px; border-bottom: 1px solid var(--line); }   /* 一則都沒有時的一行字 */
 .day-none:last-child { border-bottom: 0; }
 
 /* 公開資訊：一則兩行——主旨（用整欄的寬度，太長就換行）｜類別標籤＋時間 */
@@ -298,7 +248,7 @@ details pre { white-space: pre; overflow: auto; font-family: var(--f-mono); font
 .ann-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 13px; color: var(--faint); }
 .ann-meta .mono { font-size: 12px; }
 /* 類別標籤：小方框、淡底色，顏色分 5 類（views.CLAUSE_GROUPS）；一行放得下，不換行 */
-.ann-cat { display: inline-block; font-size: 12px; font-weight: 600; line-height: 1.6; padding: 0 7px; border-radius: 4px; white-space: nowrap;
+.ann-cat { display: inline-block; font-size: 12px; font-weight: 600; line-height: 1.6; padding: 0 7px; border-radius: 2px; white-space: nowrap;
   color: var(--muted); background: var(--sunk); }
 .ann-cat.alert { color: var(--seal); background: var(--seal-soft); }             /* 需要留意：訴訟、停工、退票… */
 .ann-cat.finance { color: var(--accent); background: var(--accent-soft); }       /* 財務：財報、股利、庫藏股… */
@@ -319,7 +269,7 @@ details pre { white-space: pre; overflow: auto; font-family: var(--f-mono); font
 
 /* 注意紀錄：款次標籤＋算不算進累計＋箭頭，點開看原因全文 */
 .log > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; color: var(--ink); font-size: 14px; cursor: pointer; }
-.clause { display: inline-block; font-size: 13px; border: 1px solid var(--line); border-radius: 5px; padding: 0 6px; color: var(--muted); }
+.clause { display: inline-block; font-size: 13px; border: 1px solid var(--line); border-radius: 2px; padding: 0 6px; color: var(--muted); }
 .clause.counted { border-color: var(--cell-on); color: var(--accent); }
 .reason { font-size: 16px; }
 .log .reason { margin-top: 8px; }
@@ -333,18 +283,21 @@ details pre { white-space: pre; overflow: auto; font-family: var(--f-mono); font
 .step .when { font-weight: 600; white-space: nowrap; }
 .step-after { display: block; font-size: 13px; color: var(--muted); margin-top: 2px; }   /* 處置那一列裡、說明下面的「11/30 出關，恢復正常交易」 */
 .past-list { display: grid; gap: 6px; margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--line); }
-.box > .past-list:first-child { margin-top: 0; padding-top: 0; border-top: 0; }   /* 沒有進行中的處置時，它就是框裡第一個，不用分隔線 */
+.box > .past-list:first-child, .box > .glossary + .past-list { margin-top: 0; padding-top: 0; border-top: 0; }   /* 沒有進行中的處置時，它就是框裡第一個，不用分隔線 */
 /* 「預收、撮合是什麼？」：標題右邊的小字，點了在下面跳出小框（蓋在時程上面，不把內容往下推） */
 .glossary > summary { cursor: pointer; font-size: 13px; color: var(--muted); text-decoration: underline dotted; text-underline-offset: 3px; }
 .glossary > summary:hover, .glossary[open] > summary { color: var(--accent); }
 .glossary > summary:focus-visible { color: var(--accent); }   /* 鍵盤操作：變色＋框（共用的 summary:focus-visible）；滑鼠點不會出現框 */
+/* 說明框對齊「預收、撮合是什麼？」本身（它在框裡最上面、靠右），不然會找到更外層的定位元素，跳到畫面別處 */
+.box > .glossary { position: relative; justify-self: end; }
+.box > .glossary .glossary-pop { width: min(440px, calc(100vw - 48px)); }
 .glossary-pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 5; width: min(440px, 100%); padding: 12px 16px;
-  background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); }
+  background: var(--surface); border: 1px solid var(--line); border-radius: 2px; box-shadow: var(--shadow); }
 .glossary-pop p { font-size: 13px; color: var(--muted); margin: 0; line-height: 1.6; text-wrap: pretty; }   /* 寬度放得下一句一行；窄的時候 pretty 避免最後一行只剩一兩個字 */
 .glossary-pop p + p { margin-top: 6px; }
 .glossary-pop b { color: var(--ink); font-weight: 600; }
 
-/* 處置進度（細節，字小一點）；四條路徑固定排成 2×2（自動排會變成 3＋1，最後一條落單），手機上一條一列 */
+/* 離處置還差幾次（細節，字小一點）；四條路徑固定排成 2×2（自動排會變成 3＋1，最後一條落單），手機上一條一列 */
 .side-note { margin: 0 0 6px; }
 .paths { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 28px; align-items: start; }
 .path { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 2px 8px; align-items: center; }
@@ -377,11 +330,12 @@ details pre { white-space: pre; overflow: auto; font-family: var(--f-mono); font
 .legend i.punish { background: var(--seal); border-color: var(--seal); height: 4px; vertical-align: 2px; }
 
 /* ---------- 每一頁：卡片牆／統計切換 ---------- */
-.nav { display: flex; gap: 2px; background: var(--sunk); border-radius: 8px; padding: 3px; font-size: 13px; }
-.nav a { padding: 3px 12px; border-radius: 6px; color: var(--muted); text-decoration: none; }
-.nav a:hover { color: var(--ink); }
+.nav { display: flex; gap: 2px; font-size: 14px; }
+.nav a { padding: 5px 10px; border: 1px solid transparent; color: var(--muted); text-decoration: none; font-weight: 500; }
+.nav a .k { font: 500 12px var(--f-mono); letter-spacing: .1em; color: var(--faint); margin-right: 6px; }
+.nav a:hover { color: var(--ink); border-color: var(--line); }
 .nav a:focus-visible { outline-offset: -2px; }
-.nav a[aria-current="page"] { background: var(--surface); color: var(--ink); font-weight: 700; box-shadow: 0 1px 2px rgb(0 0 0 / .12); }
+.nav a[aria-current="page"] { background: var(--surface); color: var(--ink); font-weight: 700; border-color: var(--line); }
 
 /* ---------- 統計頁 ---------- */
 /* 兩個分頁：未來幾日、歷史統計（和卡片牆的分頁同一種底線樣式，不要前面的圓點） */
@@ -417,7 +371,7 @@ details pre { white-space: pre; overflow: auto; font-family: var(--f-mono); font
 .now-grid > .block { margin-bottom: 0; }
 /* 明日交易限制：一個框、三格並排（手機也並排），名稱、色點、點進去的分頁和卡片牆一樣（琥珀＝聽牌、橘＝即將處置、紅＝處置中） */
 .tomorrow { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); background: var(--surface); border: 1px solid var(--line);
-  border-radius: 10px; overflow: hidden; }
+  border-radius: 2px; overflow: hidden; }
 .tm { position: relative; display: grid; gap: 2px; align-content: start; padding: 14px 16px 16px; text-decoration: none; color: var(--muted); }
 .tm + .tm { border-left: 1px solid var(--line); }
 .tm:hover { background: var(--sunk); }
@@ -432,7 +386,7 @@ details pre { white-space: pre; overflow: auto; font-family: var(--f-mono); font
 .tm-go { position: absolute; top: 12px; right: 14px; font-size: 18px; line-height: 1; color: var(--faint); }
 .tm:hover .tm-go { color: var(--accent); }
 /* 換網址的分段按鈕（2／3／5 日、每日／每週） */
-.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; font-size: 13px; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 2px; overflow: hidden; font-size: 13px; }
 .seg a { padding: 2px 12px; color: var(--muted); text-decoration: none; }
 .seg a + a { border-left: 1px solid var(--line); }
 .seg a:not(.on):hover { background: var(--sunk); color: var(--ink); }
@@ -447,7 +401,7 @@ details pre { white-space: pre; overflow: auto; font-family: var(--f-mono); font
 .rel-row { display: grid; grid-template-columns: 92px minmax(0, 1fr) 16px; gap: 14px; align-items: center; padding-block: 8px; }
 .rel-day { white-space: nowrap; }   /* 日期和週幾放同一行 */
 /* 點開看是哪幾檔：整列可以點，右邊箭頭（朝右＝收著、朝下＝打開，和公告、注意紀錄同一個 .chev） */
-.rel > summary { list-style: none; cursor: pointer; color: var(--ink); font-size: 15px; border-radius: 4px; }
+.rel > summary { list-style: none; cursor: pointer; color: var(--ink); font-size: 15px; border-radius: 2px; }
 .rel > summary::-webkit-details-marker { display: none; }
 .rel > summary:hover { background: var(--sunk); }
 .rel > summary:focus { outline: none; }
@@ -490,9 +444,10 @@ details pre { white-space: pre; overflow: auto; font-family: var(--f-mono); font
 .chart .tip-row { fill: var(--muted); font-size: 12.5px; }
 .chart .tip-n { fill: var(--ink); font-size: 14px; font-weight: 700; font-family: var(--f-mono); }
 /* 直條：處置用紅色，但不用整片實心（全站最強的警示色，歷史資料不需要那麼重）：淡紅；還沒過完的更淡；點到的變實心紅 */
-.chart .col { fill: color-mix(in srgb, var(--seal) 55%, var(--surface)); }
-.chart .col.partial { fill: color-mix(in srgb, var(--seal) 22%, var(--surface)); }
-.chart .col-on { fill: var(--seal); }
+/* 開始處置用橘色（紅色只留給處置中）；還沒開始、這週還沒過完的：橘色虛線框，不填滿 */
+.chart .col { fill: var(--orange); }
+.chart .col.partial { fill: none; stroke: var(--orange); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.chart .col-on { fill: color-mix(in srgb, var(--orange) 80%, white); }
 .chart .avg { stroke: var(--ink); stroke-width: 1.5; stroke-dasharray: 6 3; }
 .chart .avg-label { fill: var(--ink); font-size: 12px; font-weight: 700; paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
 .legend-row { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; color: var(--muted); }
@@ -579,3 +534,85 @@ details pre { white-space: pre; overflow: auto; font-family: var(--f-mono); font
 }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+/* ---------- 監控風：標題列固定在上面 ---------- */
+.top { position: sticky; top: 0; z-index: 6; background: rgb(11 16 22 / .94); border-bottom: 1px solid var(--line); }
+/* 底色延伸到整個畫面寬：畫在 ::before 上、只裁它自己，標題列本身不裁（交易日下拉清單才不會被切掉） */
+.top::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  box-shadow: 0 0 0 100vmax rgb(11 16 22 / .94); clip-path: inset(0 -100vmax); }
+.top h1 a { color: var(--ink); text-decoration: none; }
+
+/* ---------- 總覽：分組看板（一檔一列） ---------- */
+.group-rows { margin-top: 26px; }
+.g-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.g-head h2 { margin: 0; font-size: 18px; font-weight: 900; color: var(--g, var(--ink)); }
+.g-head h2 .n { font-size: 15px; font-weight: 600; color: var(--muted); margin-left: 8px; }
+.g-head p { color: var(--muted); font-size: 14px; }
+.g-one { --g: var(--amber); } .g-soon { --g: var(--orange); } .g-punish { --g: var(--seal); } .g-leave_tomorrow { --g: var(--violet); } .g-rest { --g: var(--muted); }
+.rows { list-style: none; }
+.row { position: relative; display: grid; grid-template-columns: minmax(170px, 1.2fr) minmax(120px, .8fr) minmax(260px, 2.4fr) 150px; gap: 16px; align-items: center;
+  padding: 12px 10px; border-bottom: 1px solid var(--line); }
+.row:hover { background: rgb(223 231 241 / .035); }
+.row:has(.nm a:focus-visible) { outline: 2px solid var(--hud); outline-offset: -2px; }
+.row .nm { font-size: 16px; font-weight: 700; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.row .nm a { color: var(--ink); text-decoration: none; }
+.row .nm a::after { content: ""; position: absolute; inset: 0; }   /* 整列都可以點 */
+.row .nm a:focus-visible { outline: none; }
+.row .nm .code { font: 500 13px var(--f-mono); color: var(--faint); margin-left: 8px; }
+.row .nm .sub-tag { font-weight: 500; }
+.row .st { font-size: 16px; font-weight: 700; color: var(--ink); white-space: nowrap; }
+.row .st::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--g, var(--faint)); margin-right: 8px; vertical-align: 2px; }
+.row .st.quiet { color: var(--muted); font-weight: 500; }
+.row .pg { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; font-size: 13px; color: var(--muted); }
+.row .pg .bar { width: 180px; }
+.row .pg .bar i { height: 7px; border-color: var(--muted); }
+.row .pg .bar i.on { background: var(--muted); }
+.row .fx { display: flex; flex-wrap: wrap; gap: 2px 18px; font-size: 13px; color: var(--muted); }
+.row .fx small { color: var(--faint); font-size: 12px; margin-right: 6px; }
+.row .px { font-size: 14px; text-align: right; white-space: nowrap; }
+.row .px .chg { margin-left: 6px; }
+.row .px .chg.up { color: #d9a3a3; } .row .px .chg.down { color: #9fcbb3; }
+@media (max-width: 900px) {
+  .row { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; }
+  .row .nm { grid-column: 1; } .row .st { grid-column: 2; grid-row: 1; text-align: right; }
+  .row .pg { grid-column: 1 / -1; } .row .px { grid-column: 1 / -1; text-align: left; }
+}
+.row .pg .bar { flex: 0 1 180px; }
+
+/* ---------- 個股頁：後面四區預設收起來，整個標題列都能點 ---------- */
+details.sec > summary { list-style: none; display: flex; align-items: center; gap: 10px; cursor: pointer; padding: 6px 0; }
+details.sec > summary::-webkit-details-marker { display: none; }
+details.sec > summary h3 { margin: 0; }
+details.sec > summary:hover h3 { color: var(--hud); }
+details.sec > summary:hover .chev { border-color: var(--ink); }
+details.sec[open] > summary .chev { transform: translateY(-3px) rotate(45deg); }
+details.sec .sec-body { margin-top: 10px; }
+
+/* ---------- 卡片牆：從下面拉出個股頁 ---------- */
+.sheet { position: fixed; inset: 0; z-index: 20; }
+.sheet-scrim { position: absolute; inset: 0; background: rgb(0 0 0 / .55); }
+.sheet-panel { position: absolute; left: 0; right: 0; bottom: 0; height: 94dvh; display: flex; flex-direction: column; background: var(--bg);
+  border-top: 1px solid var(--line); box-shadow: 0 -12px 40px rgb(0 0 0 / .5); animation: sheet-up .22s ease-out; }
+.sheet-bar { display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding: 6px max(12px, env(safe-area-inset-right, 0px)) 6px 12px; border-bottom: 1px solid var(--line); }
+.sheet-full { font-size: 13px; color: var(--muted); text-decoration: none; }
+.sheet-full:hover { color: var(--accent); }
+.sheet-close { font: inherit; font-size: 16px; color: var(--ink); background: none; border: 1px solid var(--line); width: 36px; height: 36px; cursor: pointer; }
+.sheet-close:hover { border-color: var(--hud); }
+.sheet-close:focus-visible { outline: 2px solid var(--hud); outline-offset: 2px; }
+.sheet iframe { flex: 1; width: 100%; border: 0; background: var(--bg); }
+.sheet-open, .sheet-open body { overflow: hidden; }
+@keyframes sheet-up { from { transform: translateY(24px); opacity: .6; } }
+@media (prefers-reduced-motion: reduce) { .sheet-panel { animation: none; } }
+.embed .wrap { padding-top: 16px; }
+details.sec > summary { color: var(--ink); }
+details.sec > summary h3 .muted { font-size: 13px; font-weight: 400; color: var(--faint); margin-left: 8px; }
+
+/* ---------- 統計頁：長條顏色 ---------- */
+.clause-hb .hb-row.top .hb-track i { background: var(--accent); }
+.clause-hb .hb-row.dim .hb-track i { background: #3b506d; }
+.hb-row.below .hb-track i { background: #3a4656; }
+.hb-track .ref { position: absolute; top: -3px; bottom: -3px; border-left: 1.5px dashed var(--ink); opacity: .7; }
+
+/* 窄螢幕：分頁只留中文，英文小字拿掉，才不會換行 */
+.nav a { white-space: nowrap; }
+@media (max-width: 560px) { .nav a .k { display: none; } }

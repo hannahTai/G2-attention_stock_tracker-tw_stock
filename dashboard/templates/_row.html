@@ -1,0 +1,13 @@
+{# 總覽的一列（overview.html 用 include 引入，變數 c 是 views.wall_card 的結果）。
+   欄位：股票（名稱、代號、次要標籤）｜狀態（色點＋大字）｜細節（還沒處置的放進度條＋說明；處置中、即將處置的放處置日期、撮合、預收）｜收盤
+   顏色只在分組標題和狀態前的小圓點；標籤、進度條、文字都用灰色，畫面才不會花。整列都可以點（名稱的連結蓋滿整列）。 #}
+{% import "_macros.html" as ui %}
+{% set href = "?stock=" ~ c.stock_id ~ "&date=" ~ ymd(day) ~ ("&" ~ back_query if back_query else "") %}
+<li class="row {{ 'tone-' ~ c.tone if c.tone }}">
+  <span class="nm"><a href="{{ href }}">{{ c.name }}<span class="code">{{ c.stock_id }}</span></a>
+    {%- for t in c.tags|rejectattr("main") %}<span class="sub-tag mut">{{ t.text }}</span>{% endfor %}</span>
+  <span class="st {{ c.headline.kind }}">{{ c.headline.text }}</span>
+  <span class="pg">{% if c.progress %}{{ ui.bar(c) }}<span>{{ ui.progress_text(c) }}</span>{% endif %}
+    {%- if c.facts %}<span class="fx">{% for label, value in c.facts %}<span><small>{{ label }}</small>{{ value }}</span>{% endfor %}</span>{% endif %}</span>
+  <span class="px">{{ ui.price(c) }}</span>
+</li>
