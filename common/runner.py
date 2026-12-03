@@ -11,6 +11,8 @@
 每個任務每跑一次都寫一列任務歷史（tw_stock.job_run，record()），本機和 worker 都一樣。
 USE_CELERY=1 時，同一批任務改成送進 RabbitMQ 給 worker 做：task.s(**參數).apply_async(queue=...)（和課程的 producer 一樣），
 等全部做完才回傳；重試、間隔改在 worker 上做（common/worker.py 的 Job）。
+例外：等很久都沒結果、也沒有 worker 在聽那個佇列（worker 掛了，見 collect_results），就不等了，沒做完的算失敗；
+那些任務還留在佇列裡，worker 回來以後照做。
 """
 import functools
 import time
@@ -21,7 +23,7 @@ import requests
 import sqlalchemy
 
 from common import date_utils, repository
-from common.config import JOB_LOG, MAX_RETRIES, RETRY_DELAY_SECONDS, USE_CELERY
+from common.config import JOB_LOG, MAX_RETRIES, RESULT_WAIT_SECONDS, RETRY_DELAY_SECONDS, USE_CELERY
 
 # PostgreSQL 的鎖衝突（SQLSTATE）：40P01＝deadlock（兩個交易互等，資料庫讓其中一個失敗、整個復原）、
 # 40001＝序列化失敗、55P03＝等不到鎖
@@ -82,6 +84,26 @@ def is_retryable(error: Exception) -> bool:
     return getattr(error, "retryable", False)
 
 
+def give_up(func, kwargs: dict, error: Exception, args: tuple = ()) -> str | None:
+    """重試用完（或不重試）的失敗，任務有 give_up(error, **參數) 的話交給它：回傳一行結果＝它處理掉了（算成功，例如記一列失敗、
+    之後不再抓），回傳 None＝照樣算失敗。本機（run_with_retry）和 worker（common/worker.py 的 Job）都走這裡。"""
+    handler = getattr(func, "give_up", None)
+    if handler is None:
+        return None
+    try:
+        return handler(error, *args, **kwargs)
+    except Exception as e:   # 處理失敗（例如資料庫連不上）：照原本的錯誤算失敗，不要讓處理的錯誤蓋掉原本的
+        print(f"{job_name(func, kwargs)} 的 give_up 出錯：{error_text(e)}", flush=True)
+        return None
+
+
+def handled_record(handled: str | None, error: Exception) -> dict:
+    """give_up 處理掉的失敗寫進任務歷史的欄位：status＝success、原本的錯誤寫在 result 裡（error 欄只放真的失敗）。"""
+    if handled is None:
+        return {"error": error_text(error)}
+    return {"result": f"{handled}（原本的錯誤：{error_text(error)}）"}
+
+
 def run_with_retry(func, kwargs: dict, retries: int) -> str:
     """執行一個任務；暫時性的失敗等 RETRY_DELAY_SECONDS 秒再試，最多重試 retries 次，還是失敗就丟出錯誤。"""
     for attempt in range(retries + 1):
@@ -90,9 +112,13 @@ def run_with_retry(func, kwargs: dict, retries: int) -> str:
             result = func(**kwargs)
         except Exception as e:
             final = attempt == retries or not is_retryable(e)
-            record(func, kwargs, "failure" if final else "retry", started, error=error_text(e), attempt=attempt + 1)
+            handled = give_up(func, kwargs, e) if final else None   # 重試用完：任務的 give_up 處理得掉就算成功
+            status = "retry" if not final else "failure" if handled is None else "success"
+            record(func, kwargs, status, started, attempt=attempt + 1, **handled_record(handled, e))
             if final:
-                raise
+                if handled is None:
+                    raise
+                return handled
             print(f"{job_name(func, kwargs)} ✗ {e}，{RETRY_DELAY_SECONDS:g} 秒後重試（剩 {retries - attempt} 次）")
             time.sleep(RETRY_DELAY_SECONDS)
         else:
@@ -109,7 +135,7 @@ def run_jobs(jobs: list[tuple], sleep: float = 0.0, retries: int = MAX_RETRIES, 
     一定要給；沒開就在這裡依序執行，不用給。
     """
     if USE_CELERY:   # 重試、間隔都在 worker 那邊做（Job）
-        return collect_results(send_jobs(jobs, queue))
+        return collect_results(send_jobs(jobs, queue), queue)
     failed = []
     for func, kwargs in jobs:
         report(job_name(func, kwargs), functools.partial(run_with_retry, func, kwargs, retries), failed)
@@ -140,12 +166,70 @@ def send_jobs(jobs: list[tuple], queue: str | None) -> list[tuple]:
     return sent
 
 
-def collect_results(sent: list[tuple]) -> list[str]:
-    """照送出的順序等每個結果、印出來，回傳失敗的任務名稱。"""
+WORKER_CHECKS = 3   # 連續問幾次都沒有 worker 回答在聽，才當成 worker 掛了（worker 忙著跑模型、正在重啟時，一次可能沒回）
+WORKER_CHECK_GAP_SECONDS = 20.0   # 每次之間等幾秒：三次大約涵蓋一分鐘，容器重啟（restart: unless-stopped）來得及回來
+
+
+def worker_listening(app, queue: str) -> bool:
+    """有沒有 worker 在聽這個佇列：問 Celery 的 control（active_queues，每次最多等 5 秒回答），
+    連續 WORKER_CHECKS 次都沒有才回傳 False。問的時候出錯（RabbitMQ 一時連不上）不知道，當成有（繼續等）。"""
+    for attempt in range(WORKER_CHECKS):
+        try:
+            replies = app.control.inspect(timeout=5).active_queues() or {}
+        except Exception as e:
+            print(f"（問不到 worker：{error_text(e)}，繼續等）", flush=True)
+            return True
+        if any(q.get("name") == queue for queues in replies.values() for q in queues):
+            return True
+        if attempt + 1 < WORKER_CHECKS:
+            time.sleep(WORKER_CHECK_GAP_SECONDS)
+    return False
+
+
+def collect_results(sent: list[tuple], queue: str) -> list[str]:
+    """照送出的順序等每個結果、印出來，回傳失敗的任務名稱。
+    等的那一個每 RESULT_WAIT_SECONDS 秒還沒好，就問有沒有 worker 在聽這個佇列（worker_listening）：
+    有就繼續等（任務多、被重試排到後面，只是慢）；沒有（worker 掛掉沒重啟，永遠等不到）就不等了，
+    後面已經做完的照樣拿結果（collect_finished），沒做完的算失敗，這一輪結束、放開檔案鎖。
+    不等的任務還在佇列裡（沒有撤回）：worker 回來以後會照做，下一輪可能又送一次一樣的（任務是冪等的，只是多打幾次）。"""
     failed = []
-    for name, result in sent:
-        report(name, result.get, failed)
+    for i, (name, result) in enumerate(sent):
+        while True:
+            try:
+                report(name, functools.partial(result.get, timeout=RESULT_WAIT_SECONDS), failed)
+                break
+            except celery.exceptions.TimeoutError:
+                if worker_listening(result.app, queue):
+                    continue
+                give_up_waiting(name, queue, failed)
+                collect_finished(sent[i + 1:], failed, time.monotonic() + FINISHED_WAIT_SECONDS)
+                return failed
     return failed
+
+
+FINISHED_WAIT_SECONDS = 30.0   # 不等了以後，收已經做完的結果全部最多再花幾秒
+
+
+def collect_finished(sent: list[tuple], failed: list[str], deadline: float) -> None:
+    """不等了以後：已經做完的照樣拿結果，沒做完的算失敗。到 deadline（time.monotonic()）為止，一個最多等 CHAIN_WAIT_SECONDS；
+    時間到了剩下的直接算失敗：沒做完的有幾千個時，一個等一秒會一直佔著檔案鎖。好幾條鏈一起不等時共用同一個 deadline。"""
+    for name, result in sent:
+        remaining = min(CHAIN_WAIT_SECONDS, deadline - time.monotonic())
+        if remaining <= 0:   # get(timeout=0) 在 Celery 是「不限時間」，不能傳 0
+            print(name, "✗", "沒時間再看有沒有做完，算失敗", flush=True)
+            failed.append(name)
+            continue
+        try:
+            report(name, functools.partial(result.get, timeout=remaining), failed)
+        except celery.exceptions.TimeoutError:
+            print(name, "✗", "不等了以後還沒做完，算失敗", flush=True)
+            failed.append(name)
+
+
+def give_up_waiting(name: str, queue: str, failed: list[str]) -> None:
+    """等的那一個還沒好、也沒有 worker 在聽這個佇列：算失敗。"""
+    print(name, "✗", f"一段時間沒有結果、也沒有 worker 在聽 {queue}（問了 {WORKER_CHECKS} 次），算失敗", flush=True)
+    failed.append(name)
 
 
 CHAIN_WAIT_SECONDS = 1.0   # run_chains 每次等一條鏈的結果最多幾秒，沒好就換看下一條
@@ -187,6 +271,7 @@ def run_chains(chains: list[list[tuple]]) -> list[str]:
 
     steps = [iter(chain) for chain in chains]
     running = {}   # 第幾條鏈 → 這一批還沒拿到結果的 [(任務名稱, AsyncResult), ...]
+    queues = {}    # 第幾條鏈 → 這一批送到哪個佇列
 
     def send_next(i: int) -> None:
         """第 i 條鏈送出下一批；空的批次（沒有要做的）跳過；整條做完、或產生清單出錯，就不再放進 running。"""
@@ -198,11 +283,32 @@ def run_chains(chains: list[list[tuple]]) -> list[str]:
                 return
             if jobs:
                 running[i] = send_jobs(jobs, queue)
+                queues[i] = queue
                 return
 
     for i in range(len(chains)):
         send_next(i)
+    # 每條鏈各自計時：這條鏈 RESULT_WAIT_SECONDS 秒都沒有結果，就看有沒有 worker 在聽它的佇列（見 collect_results）；
+    # 不共用一個計時，別條鏈一直有結果時，才不會蓋掉這條鏈的 worker 掛了
+    deadlines = {i: time.monotonic() + RESULT_WAIT_SECONDS for i in running}
     while running:
+        late = [i for i in running if time.monotonic() > deadlines[i]]
+        if late:
+            dead = [i for i in late if not worker_listening(running[i][0][1].app, queues[i])]
+            finish_by = time.monotonic() + FINISHED_WAIT_SECONDS   # 不等的鏈共用：收已經做完的結果全部最多再花這麼久
+            for i in dead:   # 沒有 worker 在聽的鏈：不等了，已經做完的照樣拿結果，沒做完的算失敗，這條鏈停下來
+                sent = running.pop(i)
+                give_up_waiting(sent[0][0], queues[i], failed)
+                collect_finished(sent[1:], failed, finish_by)
+                later = sum(1 for _ in steps[i])   # 這條鏈後面還沒產生任務清單的批次（可能是空的）：記一行，才知道沒做
+                if later:
+                    name = f"第 {i + 1} 條鏈還有 {later} 批沒產生任務清單（{queues[i]} 沒有 worker，停下來）"
+                    print(name, "✗", flush=True)
+                    failed.append(name)
+            for i in late:
+                if i in running:   # 有 worker 在聽：只是慢，繼續等
+                    deadlines[i] = time.monotonic() + RESULT_WAIT_SECONDS
+            continue
         for i in list(running):
             sent = running[i]
             while sent:                                   # 照送出的順序拿結果，拿不到（還沒好）就換下一條鏈
@@ -212,9 +318,11 @@ def run_chains(chains: list[list[tuple]]) -> list[str]:
                 except celery.exceptions.TimeoutError:
                     break
                 sent.pop(0)
+                deadlines[i] = time.monotonic() + RESULT_WAIT_SECONDS
             if not sent:
                 del running[i]
                 send_next(i)
+                deadlines[i] = time.monotonic() + RESULT_WAIT_SECONDS   # 送了下一批：重新計時
     return failed
 
 

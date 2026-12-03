@@ -23,9 +23,11 @@ import pandas as pd
 import requests
 import trafilatura
 import trafilatura.utils
+import urllib3.exceptions
 
 from common import date_utils, url_utils
-from common.config import FINMIND_BASE, FINMIND_TOKEN, MOPS_BASE, NEWS_DEADLINE_SECONDS, TWSE_BASE, TWSE_OPENAPI_BASE
+from common.config import (FINMIND_BASE, FINMIND_TOKEN, MOPS_BASE, NETWORK_CHECK_URL, NEWS_DEADLINE_SECONDS, TWSE_BASE,
+                           TWSE_OPENAPI_BASE)
 from common.date_utils import DATE_FMT, roc_compact_to_yyyymmdd, roc_date_in, yyyymmdd_to_roc_compact
 
 # ---------- HTTP ----------
@@ -161,6 +163,28 @@ def resolve_host(host: str) -> set[str]:
     return {info[4][0].split("%")[0] for info in socket.getaddrinfo(host, None)}
 
 
+NETWORK_CHECK_CACHE_SECONDS = 60   # 「不通」記住幾秒：斷網時很多則一起失敗，不用每則都再檢查一次
+_network_down_at: float | None = None   # 上次看到不通的時間（time.monotonic()）
+
+
+def network_ok() -> bool:
+    """我們這邊的網路通不通：用 requests 打 NETWORK_CHECK_URL（和抓資料一樣走 proxy 設定），有任何回應就算通；
+    「不通」記住 NETWORK_CHECK_CACHE_SECONDS 秒（每個 worker 行程各記各的）；「通」不記，每次都重看
+    （記住「通」的話，之後才斷網會被當成網站的問題，整批新聞都被跳過）。
+    新聞網頁一直連不上時先看這個：不通的話是我們的問題，不能把新聞當成抓不到。"""
+    global _network_down_at
+    now = time.monotonic()
+    if _network_down_at is not None and now - _network_down_at < NETWORK_CHECK_CACHE_SECONDS:
+        return False
+    try:
+        requests.head(NETWORK_CHECK_URL, timeout=5, allow_redirects=False)
+    except requests.RequestException:
+        _network_down_at = now
+        return False
+    _network_down_at = None
+    return True
+
+
 def unsafe_url_problem(url: str) -> str | None:
     """不能打的網址 → 回傳原因：不是 http(s)、或主機是內部網址（本機、私人網段、雲端主機的 metadata）。
     不擋的話，別人在新聞連結（或轉址）放內部網址，worker 就會去打容器網路裡的服務，結果還可能存進資料庫、顯示在網頁上。
@@ -218,6 +242,21 @@ def check_deadline(started: float) -> None:
         raise requests.Timeout(f"網頁太慢（超過 {NEWS_DEADLINE_SECONDS} 秒還沒讀完）")
 
 
+def read_chunk(resp: requests.Response) -> bytes:
+    """讀一塊網頁內容（最多 8 KB）。讀到一半逾時、斷線時 urllib3 的錯誤換成 requests 的（iter_content 也是這樣換）：
+    這樣才會重試（runner.is_retryable），重試用完也才交得給 give_up。"""
+    try:
+        return resp.raw.read1(8 * 1024, decode_content=True)
+    except urllib3.exceptions.ReadTimeoutError as e:
+        raise requests.Timeout(e) from e
+    except urllib3.exceptions.SSLError as e:
+        raise requests.exceptions.SSLError(e) from e
+    except urllib3.exceptions.ProtocolError as e:
+        raise requests.ConnectionError(e) from e
+    except urllib3.exceptions.DecodeError as e:   # 壓縮的內容壞掉（和 iter_content 一樣換）：照樣重試，重試用完交給 give_up 當永久的失敗
+        raise requests.exceptions.ContentDecodingError(e) from e
+
+
 def read_page(resp: requests.Response, started: float) -> NewsPage:
     """讀網頁內容。HTTP 錯誤、不是網頁的不讀（page_problem）；超過 NEWS_MAX_BYTES 就停（永久的問題）。
     用 read1：網路上到了多少就先拿多少（最多 8 KB），每拿一次就看一次時間；
@@ -227,7 +266,7 @@ def read_page(resp: requests.Response, started: float) -> NewsPage:
     if problem:
         return NewsPage(resp.url, resp.status_code, content_type, b"", problem)
     chunks, size = [], 0
-    while chunk := resp.raw.read1(8 * 1024, decode_content=True):   # 讀完回傳空的
+    while chunk := read_chunk(resp):   # 讀完回傳空的
         size += len(chunk)
         if size > NEWS_MAX_BYTES:
             return NewsPage(resp.url, resp.status_code, content_type, b"", f"網頁太大（超過 {NEWS_MAX_BYTES:,} bytes）")
@@ -326,6 +365,15 @@ def news_detail_text(page: bytes) -> str | None:
 # 看不到的，看那天是不是交易日（day_status）：休市才收；交易日和不知道的都不收（存成失敗，下一輪再抓），
 # 不用時間猜：猜錯會把「還沒公布」的空名單當成「沒人被列」
 TRADING, CLOSED, UNKNOWN = "trading", "closed", "unknown"   # day_status 的結果
+MONTH_DATA_READY = datetime.time(20, 0)   # 一個月的市場成交：最後一天收盤後還會補上那天，那天晚上以後抓的才不會再變
+
+
+def month_ready_at(month_yyyymm: str, at: datetime.time = MONTH_DATA_READY) -> datetime.datetime:
+    """一個月的資料：那個月最後一天的 at 以後就不會再變（台灣時間、不帶時區）。
+    producer 判斷要不要重抓、task 判斷這個月齊了沒，同一個規則。"""
+    year, month = int(month_yyyymm[:4]), int(month_yyyymm[4:])
+    last_day = calendar.monthrange(year, month)[1]          # monthrange 回傳 (星期幾, 天數)
+    return datetime.datetime.combine(datetime.date(year, month, last_day), at)
 
 
 def column_rows(body, *names: str) -> list[tuple]:
@@ -412,22 +460,27 @@ def calendar_days(body) -> tuple[set[str], set[str]]:
     return closed, open_
 
 
-def market_confirms_closed(date_yyyymmdd: str, market_body) -> bool:
-    """事後確認那天休市：這個月的市場成交已經有之後的交易日，卻沒有那天（颱風假這類臨時休市）。
+def market_confirms_closed(date_yyyymmdd: str, market_bodies) -> bool:
+    """事後確認那天休市：市場成交已經有之後的交易日，卻沒有那天（颱風假這類臨時休市）。
     當天還不知道（市場成交最多到前一天），下一個交易日的資料出來後才確認得了。
+    market_bodies：那個月和下個月的市場成交（月底那天的下一個交易日在下個月）。
 
     >>> market = {"fields": ["日期", "成交股數"], "data": [["115/09/09", "1"], ["115/09/11", "1"]]}
-    >>> market_confirms_closed("20260910", market), market_confirms_closed("20260911", market)   # 9/10 颱風假、9/11 有交易
+    >>> market_confirms_closed("20260910", [market]), market_confirms_closed("20260911", [market])   # 9/10 颱風假、9/11 有交易
     (True, False)
-    >>> market_confirms_closed("20260914", market)   # 之後還沒有資料：還不知道
+    >>> market_confirms_closed("20260914", [market])   # 之後還沒有資料：還不知道
     False
+    >>> october = {"fields": ["日期", "成交股數"], "data": [["115/10/01", "1"]]}
+    >>> market_confirms_closed("20260930", [{"fields": ["日期"], "data": [["115/09/29"]]}, october])   # 月底颱風假
+    True
     """
     dates = set()
-    for date, in column_rows(market_body, "日期"):
-        try:
-            dates.add(date_utils.roc_to_date(str(date)))
-        except ValueError:
-            continue
+    for body in market_bodies:
+        for date, in column_rows(body, "日期"):
+            try:
+                dates.add(date_utils.roc_to_date(str(date)))
+            except ValueError:
+                continue
     day = date_utils.parse_yyyymmdd(date_yyyymmdd)
     return day not in dates and any(d > day for d in dates)
 
@@ -447,11 +500,11 @@ def should_trade(date_yyyymmdd: str, closed: set[str], open_: set[str]) -> bool:
     return date_utils.parse_yyyymmdd(date_yyyymmdd).weekday() < 5
 
 
-def day_status(date_yyyymmdd: str, price_body, closed: set[str], open_: set[str], market_body=None) -> str:
+def day_status(date_yyyymmdd: str, price_body, closed: set[str], open_: set[str], market_bodies=()) -> str:
     """這天是不是交易日：先看日曆（應不應該有交易），再用交易確認（收盤行情有沒有個股資料）。
 
     price_body：這天收盤行情的回應（還沒抓到為 None）；closed、open_：開休市日期上休市、有交易的日子（calendar_days）；
-    market_body：那個月的市場成交（事後確認臨時休市用，market_confirms_closed）。
+    market_bodies：那個月和下個月的市場成交（事後確認臨時休市用，market_confirms_closed）。
     日曆上休市 → CLOSED；應該有交易、收盤行情有資料 → TRADING；
     應該有交易、收盤行情沒有：市場成交已經有之後的交易日卻沒有這天 → CLOSED（颱風假，事後確認），不然 → UNKNOWN。
 
@@ -469,7 +522,7 @@ def day_status(date_yyyymmdd: str, price_body, closed: set[str], open_: set[str]
         return CLOSED
     if price_body is not None and is_published("stock_price", price_body, date_yyyymmdd):
         return TRADING
-    if market_confirms_closed(date_yyyymmdd, market_body):
+    if market_confirms_closed(date_yyyymmdd, market_bodies):
         return CLOSED
     return UNKNOWN
 
@@ -545,10 +598,12 @@ def unreachable_link_problem(link: str) -> str | None:
 
     >>> unreachable_link_problem("https://news.google.com/rss/articles/abc")
     'news.google.com 的轉址連結，抓不到原文'
+    >>> unreachable_link_problem("https://News.Google.com:443/rss/articles/abc")   # 大小寫、port 不同也是同一台主機
+    'news.google.com 的轉址連結，抓不到原文'
     >>> unreachable_link_problem("https://udn.com/news/1") is None
     True
     """
-    host = urllib.parse.urlparse(link).netloc
+    host = urllib.parse.urlsplit(link).hostname   # 已經轉小寫、去掉 port 和帳號密碼
     return f"{host} 的轉址連結，抓不到原文" if host in UNREACHABLE_HOSTS else None
 
 

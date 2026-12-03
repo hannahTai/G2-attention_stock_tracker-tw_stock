@@ -321,12 +321,20 @@ def raw_fetched_times(source: str) -> dict[str, datetime.datetime]:
         return {row.raw_key: row.fetched_at for row in rows}
 
 
+RETRY_LATER_PROBLEM = "一直連不上"   # problem 用這個開頭的失敗：RETRY_LATER_DAYS 天內不再抓，之後再試（網站可能只是暫時掛了）
+RETRY_LATER_DAYS = 1
+
+
 def raw_keys_done(source: str) -> set[str]:
-    """不用再抓的 raw_key：有成功的，或失敗但不是暫時性的（被擋 4xx、轉址抓不到、不是網頁；HTTP 5xx、429 下次再試）。"""
+    """不用再抓的 raw_key：有成功的，或失敗但不是暫時性的（被擋 4xx、轉址抓不到、不是網頁；HTTP 5xx、429 下次再試）。
+    重試用完還是連不上的（problem 以 RETRY_LATER_PROBLEM 開頭）只在 RETRY_LATER_DAYS 天內算不用抓，之後再試一次。"""
+    cutoff = date_utils.now().replace(tzinfo=None) - datetime.timedelta(days=RETRY_LATER_DAYS)
     with get_engine().connect() as conn:
         rows = conn.execute(sqlalchemy.text(
             f"SELECT DISTINCT raw_key FROM {raw_table_name(source)} "
-            "WHERE ok OR NOT (COALESCE(http_status, 0) >= 500 OR COALESCE(http_status, 0) = 429)"))   # 沒打的 NULL 算永久
+            "WHERE ok OR (NOT (COALESCE(http_status, 0) >= 500 OR COALESCE(http_status, 0) = 429)"   # 沒打的 NULL 算永久
+            "             AND NOT (COALESCE(problem, '') LIKE :retry_later AND fetched_at < :cutoff))"),
+            {"retry_later": RETRY_LATER_PROBLEM + "%", "cutoff": cutoff})
         return {row.raw_key for row in rows}
 
 

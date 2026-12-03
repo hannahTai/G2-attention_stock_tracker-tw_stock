@@ -23,6 +23,7 @@ import decimal
 import re
 
 from common import date_utils, rules, url_utils
+from common.config import NEWS_LOOKBACK_DAYS
 from dashboard import charts
 
 # ---------- 固定資料 ----------
@@ -75,8 +76,6 @@ FILTERS = [
     ("leave_today", "出關"),
 ]
 FILTER_KEYS = [key for key, _ in FILTERS]
-
-NEWS_DAYS = 7   # 個股頁新聞資訊標題寫的「近 7 天」：API 回最近 NEWS_LOOKBACK_DAYS（7）天的新聞，兩個要一樣
 
 UNCOUNTED_TODAY_TEXT = "・今天被列的款不算次數"   # 進度條說明後面的附註（卡片牆、個股頁、首頁小卡共用）
 
@@ -906,7 +905,7 @@ def stock_page(detail: dict) -> dict:
         "day": day,
         "card": row,
         "wall": wall_card(row),
-        "news_days": NEWS_DAYS,
+        "news_days": NEWS_LOOKBACK_DAYS,   # 個股頁新聞資訊標題的「近 N 天」：和 API 回的天數同一個設定
         "ai_summary": ai_summary_box(detail.get("ai_summary")),   # 卡片 AI 摘要；還沒寫、沒通過檢查的是 None（網頁顯示說明）
         "news": news,
         # 公開資訊

@@ -18,7 +18,6 @@
 還不完整的重大訊息清單、新聞清單，REFETCH_GAP（30 分鐘）內剛抓過的也先不抓（重跑、手動多跑幾次不會一直打觀測站、FinMind）。
 注意累計名單、上市公司清單只有當下一份，每次都抓。
 """
-import calendar
 import datetime
 import functools
 import urllib.parse
@@ -36,23 +35,15 @@ from crawler import client, task
 
 # ---------- 抓過、而且完整了嗎 ----------
 # 注意股、處置股、收盤行情：有成功的就完整了（還沒公布就抓的存成失敗，見 client.not_published_problem）
-# 一個月的市場成交：最後一天收盤後還會補上那天，那天晚上以後抓的才不會再變
-MONTH_DATA_READY = datetime.time(20, 0)
-
-
-def month_ready_at(month_yyyymm: str, at: datetime.time = MONTH_DATA_READY) -> datetime.datetime:
-    """一個月的資料：那個月最後一天的 at 以後就不會再變。"""
-    year, month = int(month_yyyymm[:4]), int(month_yyyymm[4:])
-    last_day = calendar.monthrange(year, month)[1]          # monthrange 回傳 (星期幾, 天數)
-    return datetime.datetime.combine(datetime.date(year, month, last_day), at)
+# 一個月的市場成交：最後一天收盤後還會補上那天，那天晚上以後抓的才不會再變（client.month_ready_at）
 
 
 def is_complete(fetched_times: dict, key: str, ready_at: datetime.datetime) -> bool:
     """抓過、而且是在 ready_at 以後抓的 → 資料不會再變，不用重抓。
 
-    >>> is_complete({"202610": datetime.datetime(2026, 11, 2, 9, 0)}, "202610", month_ready_at("202610"))
+    >>> is_complete({"202610": datetime.datetime(2026, 11, 2, 9, 0)}, "202610", client.month_ready_at("202610"))
     True
-    >>> is_complete({"202610": datetime.datetime(2026, 10, 20, 21, 0)}, "202610", month_ready_at("202610"))
+    >>> is_complete({"202610": datetime.datetime(2026, 10, 20, 21, 0)}, "202610", client.month_ready_at("202610"))
     False
     """
     fetched_at = fetched_times.get(key)
@@ -75,7 +66,7 @@ def build_twse_steps(start: str, end: str, refetch: bool = False) -> list[list[t
     # 開休市日期一年一份（11 月起也抓下一年），抓過就不再抓；颱風假不在這份裡，是從市場成交看出來的
     calendar = [(task.crawl_holiday, {"year": y}) for y in holiday_years(start, end) if str(y) not in fetched["holiday"]]
     calendar += [(task.crawl_market_daily, {"month_yyyymm": m}) for m in months
-                 if not is_complete(fetched["market_daily"], m, month_ready_at(m))]
+                 if not is_complete(fetched["market_daily"], m, client.month_ready_at(m))]
     prices = [(task.crawl_stock_price, {"date_yyyymmdd": d}) for d in days if d not in fetched["stock_price"]]
     punishes = [(task.crawl_punish, {"date_yyyymmdd": d}) for d in days if d not in fetched["punish"]]
     rest = [(task.crawl_notice, {"date_yyyymmdd": d}) for d in days if d not in fetched["notice"]]
@@ -156,7 +147,7 @@ def build_mops_jobs(start: str, end: str, refetch: bool = False) -> list[tuple]:
     stale_before = notice_fetched_at(end)                   # 今天的注意股抓到以前抓的清單算舊的
     return [(task.crawl_announcement, {"stock_id": s, "year": int(m[:4]), "month": int(m[4:])})
             for s, m in announcement_targets(start, end)
-            if needs_fetch(fetched, f"{s}_{m}", month_ready_at(m, end_of_day), stale_before)]
+            if needs_fetch(fetched, f"{s}_{m}", client.month_ready_at(m, end_of_day), stale_before)]
 
 
 # ---------- 第三批：重大訊息全文（要先有第二批的公告清單）----------
@@ -202,7 +193,8 @@ def build_stock_news_jobs(start: str, end: str, refetch: bool = False) -> list[t
 
 # ---------- 第五批：新聞網頁（要先有第四批的新聞清單）----------
 def build_news_detail_jobs(start: str, end: str, refetch: bool = False) -> list[tuple]:
-    """第四批清單裡的每則新聞打開網頁一次（存 <head>）；成功或永久失敗（被擋、轉址）的不再抓，5xx、429 下次再試。"""
+    """第四批清單裡的每則新聞打開網頁一次（存 <head>）；成功或永久失敗（被擋、轉址）的不再抓，5xx、429 下次再試，
+    重試用完還是連不上的 1 天後再試（repository.raw_keys_done）。"""
     keys = [f"{s}_{d}" for s, d in stock_news_targets(start, end)]   # 例如 2330_20261120
     done = set() if refetch else repository.raw_keys_done("news_detail")
     links = {link for raw in repository.read_raws("stock_news", keys) for link in client.stock_news_links(raw["body"])}

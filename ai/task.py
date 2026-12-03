@@ -118,7 +118,17 @@ def skip_news(news_id: str, reason: str) -> str:
     return f"{news_id} 網頁沒辦法摘要：{reason}，跳過（1 天後再試）"
 
 
-@app.task(base=Job)
+def summarize_news_give_up(error: Exception, news_id: str) -> str | None:
+    """summarize_news 重試用完還是連不上網頁（網域不見了、連線被拒、逾時）：跳過（skip_news，1 天後再試）。
+    不跳過的話每一輪新聞線都重打、一直失敗。我們這邊網路不通、其他錯誤回傳 None（照樣算失敗）。"""
+    if isinstance(error, requests.exceptions.ContentDecodingError):
+        return skip_news(news_id, "網頁內容解不開")
+    if not isinstance(error, (requests.ConnectionError, requests.Timeout)) or not crawler_client.network_ok():
+        return None   # 我們這邊網路不通：不是網頁的問題，不跳過
+    return skip_news(news_id, f"網頁一直連不上（{type(error).__name__}）")
+
+
+@app.task(base=Job, give_up=staticmethod(summarize_news_give_up))
 def summarize_news(news_id: str) -> str:
     """一則新聞 → ai_news_summary：當場打開網頁抽全文，請 LLM 用自己的話寫摘要。
 
@@ -230,7 +240,8 @@ def summarize_card(stock_id: str, date_yyyymmdd: str) -> str:
 
     user_message = card_summarizer.build_user_message(card, announcements, news)
     previous = repository.previous_card_summary(stock_id, day, card_summarizer.PROMPT_VERSION)
-    if previous and previous["input_hash"] == card_summarizer.input_hash(user_message):
+    # 沒通過檢查的不沿用：沿用的列也會是 summary_ok＝否，之後每天都照抄、一直沒有摘要
+    if previous and previous["summary_ok"] and previous["input_hash"] == card_summarizer.input_hash(user_message):
         repository.insert_card_summary({**previous, "card_id": card_id, "card_date": day, "reused": True,
                                         "announcement_count": len(announcements)})
         return f"ai_card_summary/{key}：輸入和 {previous['card_date']} 一樣，沿用"

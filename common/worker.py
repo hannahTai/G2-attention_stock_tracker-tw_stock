@@ -31,7 +31,8 @@ producer 送任務的寫法和課程一樣：task.crawl_notice.s(date_yyyymmdd="
   某一天遇到 429 被排回去重試時，後一天會先寫，就沒得沿用，只是多問一次 Claude）。
   只有這個 worker 載入模型，其他 worker 不會多佔一份。大量回補（幾千個任務）會讓排程的新聞線排在後面等，挑沒有排程的時段跑。
 
-結果：用 rpc://（結果經 RabbitMQ 送回給送任務的 producer），producer 等這一批都做完才送下一批。
+結果：用 rpc://（結果經 RabbitMQ 送回給送任務的 producer），producer 等這一批都做完才送下一批
+（沒有 worker 在聽那個佇列就不等了，沒做完的算失敗，見 runner.collect_results）。
 紀錄：每個任務跑完寫一列任務歷史（tw_stock.job_run）；文字 log 另外寫到 LOG_DIR/<worker 名稱>-YYYY-MM-DD.log
 （crawl_twse、crawl_mops、crawl_finmind、crawl_news、transform、analyze、ai，取自 --hostname 的 @ 前面，
 例如 crawl_twse@tw_stock；每天一個檔，留 LOG_KEEP_DAYS 天，見 common/logs.py），畫面上（docker compose logs）照樣看得到。
@@ -102,10 +103,14 @@ class Job(celery.Task):
             result = self.run(*args, **kwargs)
         except Exception as e:
             retry = runner.is_retryable(e) and self.request.retries < self.max_retries
-            runner.record(self, kwargs, "retry" if retry else "failure", started, error=runner.error_text(e), **where)
+            handled = None if retry else runner.give_up(self, kwargs, e, args)   # 重試用完：任務的 give_up 處理得掉就算成功
+            status = "retry" if retry else "failure" if handled is None else "success"
+            runner.record(self, kwargs, status, started, **runner.handled_record(handled, e), **where)
             if retry:
                 raise self.retry(exc=e, countdown=RETRY_DELAY_SECONDS) from e
-            raise RuntimeError(runner.error_text(e)) from None
+            if handled is None:
+                raise RuntimeError(runner.error_text(e)) from None
+            return handled
         else:
             runner.record(self, kwargs, "success", started, result=result, **where)
             return result

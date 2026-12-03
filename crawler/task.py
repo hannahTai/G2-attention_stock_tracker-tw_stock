@@ -10,7 +10,11 @@
 每個函式都用 @app.task 註冊成 Celery 任務（見 common/worker.py）：證交所的用 TwseJob、觀測站的用 MopsJob、FinMind 的用 FinmindJob、
 新聞網站的用 NewsDetailJob，做完等一下再拿下一個。
 """
-from common import repository
+import datetime
+
+import requests
+
+from common import date_utils, repository
 from common.date_utils import today_yyyymmdd
 from common.hash_utils import url_md5
 from common.worker import FinmindJob, MopsJob, NewsDetailJob, TwseJob, app
@@ -26,8 +30,25 @@ def day_status(date_yyyymmdd: str, with_price: bool = True) -> str:
     holiday = repository.read_raw("holiday", date_yyyymmdd[:4])
     closed, open_ = client.calendar_days(holiday["body"]) if holiday else (set(), set())
     price = repository.read_raw("stock_price", date_yyyymmdd) if with_price else None
-    market = repository.read_raw("market_daily", date_yyyymmdd[:6])
-    return client.day_status(date_yyyymmdd, price["body"] if price else None, closed, open_, market["body"] if market else None)
+    return client.day_status(date_yyyymmdd, price["body"] if price else None, closed, open_, market_bodies(date_yyyymmdd))
+
+
+def market_bodies(date_yyyymmdd: str) -> list:
+    """事後確認臨時休市用的市場成交：那個月的，加上下個月的（月底那天的下一個交易日在下個月，只看這個月的話月底的臨時休市
+    永遠確認不了）。下個月的只在這個月的是月底晚上以後才抓的（整個月都有了，client.month_ready_at）時候才用：這個月的還是舊的一份的話，
+    下個月有資料不代表這個月後面那幾天沒交易。"""
+    year, month = int(date_yyyymmdd[:4]), int(date_yyyymmdd[4:6])
+    next_month = f"{year + month // 12:04d}{month % 12 + 1:02d}"
+    this = repository.read_raw("market_daily", date_yyyymmdd[:6])
+    if this is None:
+        return []
+    bodies = [this["body"]]
+    fetched = datetime.datetime.fromisoformat(this["meta"]["fetched_at"]).astimezone(date_utils.TAIPEI).replace(tzinfo=None)
+    complete = fetched >= client.month_ready_at(date_yyyymmdd[:6])   # 和 producer 判斷不用重抓同一個規則
+    following = repository.read_raw("market_daily", next_month) if complete else None
+    if following:
+        bodies.append(following["body"])
+    return bodies
 
 
 @app.task(base=TwseJob)
@@ -136,7 +157,23 @@ def crawl_stock_news(stock_id: str, date_yyyymmdd: str) -> str:
 
 
 # ---------- 新聞網站 ----------
-@app.task(base=NewsDetailJob)
+def news_detail_give_up(error: Exception, link: str) -> str | None:
+    """crawl_news_detail 重試用完還是連不上（網域不見了、連線被拒、逾時）：存一列失敗（ok＝否），
+    repository.RETRY_LATER_DAYS 天後再試（repository.raw_keys_done）。
+    不存的話 raw 沒有這則，每一輪都會再排進來、一直失敗，直到新聞日期滑出範圍。
+    我們這邊的網路不通（client.network_ok）就不存：是我們的問題，不能把整批新聞都當成抓不到。其他錯誤回傳 None（照樣算失敗）。"""
+    if isinstance(error, requests.exceptions.ContentDecodingError):   # 壓縮的內容壞掉、重試也一樣：當永久的問題，存一列、不再抓
+        problem = f"網頁內容解不開（{type(error).__name__}）"
+        where = repository.save_raw_record("news_detail", url_md5(link), url=link, http_status=None, body={}, problem=problem)
+        return f"{where}：{problem}（不再抓）"
+    if not isinstance(error, (requests.ConnectionError, requests.Timeout)) or not client.network_ok():
+        return None
+    problem = f"{repository.RETRY_LATER_PROBLEM}（{type(error).__name__}）"
+    where = repository.save_raw_record("news_detail", url_md5(link), url=link, http_status=None, body={}, problem=problem)
+    return f"{where}：{problem}（{repository.RETRY_LATER_DAYS} 天後再試）"
+
+
+@app.task(base=NewsDetailJob, give_up=staticmethod(news_detail_give_up))
 def crawl_news_detail(link: str) -> str:
     """一則新聞的網頁 → raw_news_detail（key＝news_id，也就是 md5(link)）。
 
@@ -144,7 +181,8 @@ def crawl_news_detail(link: str) -> str:
     全文只在記憶體裡抽。
     永久的失敗（轉址抓不到、被擋 4xx、不是網頁、解析不出來）也存一列（ok＝否），之後不再抓；
     不算任務失敗：新聞網站常擋，不該讓每天的資料線失敗。
-    暫時性的失敗：HTTP 5xx、429 存完丟 FetchError 重試；逾時、連線失敗沒有回應可存，requests 的錯誤直接丟出去（會重試）。
+    暫時性的失敗：HTTP 5xx、429 存完丟 FetchError 重試；逾時、連線失敗沒有回應可存，requests 的錯誤直接丟出去（會重試），
+    重試用完還是連不上（而且我們這邊網路是通的），就交給 news_detail_give_up 存一列失敗，1 天後再試。
     """
     key = url_md5(link)   # news_id
     problem = client.unreachable_link_problem(link)

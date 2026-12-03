@@ -43,6 +43,13 @@ RETRY_DELAY_SECONDS = float(os.environ.get("RETRY_DELAY_SECONDS", "5"))
 # 上一輪還沒跑完，最多等幾秒（預設 2 小時，回補可能跑很久）
 PIPELINE_LOCK_WAIT_SECONDS = float(os.environ.get("PIPELINE_LOCK_WAIT_SECONDS", str(2 * 60 * 60)))
 
+# USE_CELERY=1：producer 等的任務每幾秒還沒好，就問一次有沒有 worker 在聽那個佇列（預設 5 分鐘）：
+# 有就繼續等；沒有（worker 掛掉沒重啟）就不等了，沒做完的算失敗、結束這一輪，放開上面的檔案鎖，後面每一輪才不會都等不到鎖
+RESULT_WAIT_SECONDS = max(1.0, float(os.environ.get("RESULT_WAIT_SECONDS", str(5 * 60))))   # 至少 1 秒：Celery 的 timeout=0 是「不限時間」
+
+# 新聞網頁一直連不上時，先打這個網址看我們這邊的網路通不通（不打證交所這些資料來源：打太快會被擋）
+NETWORK_CHECK_URL = os.environ.get("NETWORK_CHECK_URL", "https://www.google.com/generate_204")
+
 # PostgreSQL（資料庫 DB_NAME 裡的 schema 也叫 DB_NAME，SQL 寫 tw_stock.<表名> 或直接寫表名都可以）
 DB_HOST = os.environ.get("DB_HOST", "127.0.0.1")
 DB_PORT = int(os.environ.get("DB_PORT", 5432))

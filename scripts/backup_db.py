@@ -15,6 +15,7 @@ import os
 import pathlib
 import shutil
 import subprocess
+import tempfile
 
 from common import date_utils
 from common.config import BACKUP_DIR, DB_HOST, DB_NAME, DB_PASSWORD, DB_PORT, DB_USER, PG_CONTAINER
@@ -36,13 +37,17 @@ def dump_command() -> tuple[list[str], dict]:
 
 
 def dump(out_path: pathlib.Path) -> None:
-    """pg_dump 的輸出邊讀邊壓縮寫進 out_path；失敗就刪掉不完整的檔案。"""
+    """pg_dump 的輸出邊讀邊壓縮寫進 out_path；失敗就刪掉不完整的檔案。
+    錯誤訊息寫到暫存檔、不用管線：管線的話警告太多塞滿緩衝區，pg_dump 會卡住、輸出永遠讀不完。"""
     cmd, env = dump_command()
     tmp_path = out_path.with_suffix(".partial")
-    with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env) as proc, \
+    with tempfile.TemporaryFile() as err, \
+            subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err, env=env) as proc, \
             gzip.open(tmp_path, "wb") as gz:
         shutil.copyfileobj(proc.stdout, gz)
-        stderr = proc.stderr.read().decode("utf-8", "replace")
+        proc.wait()
+        err.seek(0)
+        stderr = err.read().decode("utf-8", "replace")
     if proc.returncode != 0:
         tmp_path.unlink(missing_ok=True)
         raise SystemExit(f"pg_dump 失敗（{proc.returncode}）：{stderr.strip()}")

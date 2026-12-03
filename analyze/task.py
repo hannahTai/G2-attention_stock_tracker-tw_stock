@@ -107,6 +107,8 @@ def analyze_progress(date_yyyymmdd: str) -> str:
         raise RuntimeError(f"缺少必要的資料，不算：{', '.join(missing[:5])}{' …' if len(missing) > 5 else ''}")
     trading_days, clauses, punishes, holidays = read_stage(day)                                   # 2. 讀 stage
     stocks = query("SELECT stock_id FROM tw_stock.stage_watched_stock WHERE day = :end", day, [])["stock_id"].tolist()   # 要算哪些
-    progress, dates = engine.compute_progress(trading_days, clauses, punishes, day, stocks, holidays)  # 3. 算
+    data_start = query("SELECT MIN(query_date) AS d FROM tw_stock.stage_notice_day WHERE query_date <= :end", day, ["d"])["d"].iloc[0]
+    progress, dates = engine.compute_progress(trading_days, clauses, punishes, day, stocks, holidays,  # 3. 算
+                                              data_start=data_start)
     replace_app(progress, dates, day)                                                              # 4. 寫 app
     return f"app {date_yyyymmdd}：{len(progress)} 檔"

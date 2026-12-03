@@ -157,7 +157,7 @@ uv run python -m ai.producer        backfill --start 20261113 --end 20261113
 | 同一件事 | `group_news_stories` | 整段區間 | `ai_news_story` |
 | 卡片 AI 摘要 | `summarize_card` | 一檔一天（卡片牆上的每一張：`stage_watched_stock` 的上市公司；那天的注意股、處置股、收盤行情整理好、這檔的公告和新聞清單抓到了才寫，往前 7 天補沒寫成的；寫完以後又出現新的公告（例如傍晚才發），下一輪重寫） | `ai_card_summary` |
 
-同一筆、同一個 prompt 版本呼叫 Claude 失敗 3 次（例如拒答、回答被截斷）就不再問（`repository.MAX_FAILED_CALLS`，看 `ai_llm_call` 的失敗紀錄）：新聞線一天跑 6 次，不擋的話會一直重問、一直花錢。換 prompt 版本重新算。新聞摘要的網頁打不開、全文太短（不呼叫 Claude）：在 `ai_news_summary` 記一列「跳過」（`model`＝`skipped`、摘要空的、`summary_ok` 為否，網站不顯示），1 天後才再試（一天最多一次，新聞超過 7 天就不在範圍裡），不會一直重抓同一個被擋的網頁；5xx、429、逾時是暫時的，照樣重試。
+同一筆、同一個 prompt 版本呼叫 Claude 失敗 3 次（例如拒答、回答被截斷）就不再問（`repository.MAX_FAILED_CALLS`，看 `ai_llm_call` 的失敗紀錄）：新聞線一天跑 6 次，不擋的話會一直重問、一直花錢。換 prompt 版本重新算。新聞摘要的網頁打不開、全文太短（不呼叫 Claude）：在 `ai_news_summary` 記一列「跳過」（`model`＝`skipped`、摘要空的、`summary_ok` 為否，網站不顯示），1 天後才再試（一天最多一次，新聞超過 7 天就不在範圍裡），不會一直重抓同一個被擋的網頁；5xx、429、逾時是暫時的，照樣重試，重試用完還是連不上（而且我們這邊網路是通的）也記一列「跳過」，1 天後再試。
 
 ## 常用指令
 

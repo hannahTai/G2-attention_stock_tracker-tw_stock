@@ -250,9 +250,9 @@ CREATE TABLE IF NOT EXISTS raw_news_detail (
 COMMENT ON TABLE raw_news_detail IS '新聞網頁（資料來源：新聞網站本身，打開每則新聞的連結；只存 <head>，全文不存）';
 COMMENT ON COLUMN raw_news_detail.raw_key IS 'news_id：md5(link)，和 stage_news.news_id 一樣';
 COMMENT ON COLUMN raw_news_detail.fetched_at IS '抓取時間（台灣時間）';
-COMMENT ON COLUMN raw_news_detail.http_status IS 'HTTP 狀態碼；沒打（轉址連結）為 NULL';
+COMMENT ON COLUMN raw_news_detail.http_status IS 'HTTP 狀態碼；沒打（轉址連結）、重試用完還是連不上、內容解不開（壓縮壞掉）為 NULL';
 COMMENT ON COLUMN raw_news_detail.ok IS '成功且內容檢查通過；transform 只讀 ok 的列';
-COMMENT ON COLUMN raw_news_detail.problem IS '失敗原因（HTTP 403、不是網頁、轉址連結）；成功為 NULL。5xx、429 下次再抓，其他的不再抓';
+COMMENT ON COLUMN raw_news_detail.problem IS '失敗原因（HTTP 403、不是網頁、轉址連結）；成功為 NULL。5xx、429 下次再抓；「一直連不上」1 天後再抓；其他的不再抓';
 COMMENT ON COLUMN raw_news_detail.url IS '新聞連結';
 COMMENT ON COLUMN raw_news_detail.request_body IS '都是 GET，為 NULL';
 COMMENT ON COLUMN raw_news_detail.body IS 'JSON：head（<head> 原文）、final_url、content_type、text_chars（全文有幾個字，全文本身不存）';

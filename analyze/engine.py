@@ -162,13 +162,14 @@ def current_punishment(punishments: list[tuple], day: datetime.date, future: lis
 
 # ---------- 一檔股票一天 ----------
 def one_stock_one_day(stock: str, stock_days: dict, punishments: list[tuple],
-                      days: list[datetime.date], future: list[datetime.date], i: int) -> tuple[dict, dict]:
-    """算 stock 在 days[i] 那天的一列 app_progress，和四條路徑計入的日期。"""
+                      days: list[datetime.date], future: list[datetime.date], i: int, start: int = 0) -> tuple[dict, dict]:
+    """算 stock 在 days[i] 那天的一列 app_progress，和四條路徑計入的日期。
+    start：注意股資料從 days 的第幾個開始有（之前的營業日沒有資料，不能當「沒被列」算）。"""
     day = days[i]
     announce_dates = [announce for announce, _, _ in punishments]
 
-    # 1. 從哪天開始算
-    first = count_start_index(announce_dates, days, i)
+    # 1. 從哪天開始算（不早於資料開始那天）
+    first = max(count_start_index(announce_dates, days, i), start)
     history = days[first:i + 1]
 
     # 2. 四條路徑各計入哪幾天、幾次；今天達標的有哪幾條
@@ -177,7 +178,7 @@ def one_stock_one_day(stock: str, stock_days: dict, punishments: list[tuple],
     punished_by = [path for path in THRESHOLDS if counts[path] >= THRESHOLDS[path]]
 
     row = {"trade_date": day, "stock_id": stock, "count_start": days[first], **counts,
-           "punished_by": ",".join(punished_by) or None, "has_full_history": i >= 29}
+           "punished_by": ",".join(punished_by) or None, "has_full_history": i - start >= 29}
 
     # 3. 每條還差幾次；今天已經達標的話明天重新算，還差幾次就沒有意義
     if punished_by:
@@ -201,26 +202,30 @@ def one_stock_one_day(stock: str, stock_days: dict, punishments: list[tuple],
 # ---------- 主程式 ----------
 def compute_progress(trading_days: list[datetime.date], clauses: pd.DataFrame, punishes: pd.DataFrame,
                      day: datetime.date, stocks: list[str],
-                     holidays: set[datetime.date] = frozenset()) -> tuple[pd.DataFrame, pd.DataFrame]:
+                     holidays: set[datetime.date] = frozenset(),
+                     data_start: datetime.date | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
     """算 day 那天、stocks 裡每一檔。不是營業日就回傳空的表。
 
     stocks：要算哪些股票（task 從 stage_watched_stock 拿：往前 30 個營業日被列過注意的）
     trading_days：到 day 為止的營業日（要包含之前的，才看得到前面的注意）
     clauses：stage_notice_clause；punishes：stage_punish；holidays：stage_holiday（推算未來的營業日用）
+    data_start：注意股資料第一天（stage_notice_day 最早那天）。stage_trading_day 是整個月寫的，月中開始回補的話，
+    前面那幾天沒有注意股資料：不算進次數，has_full_history 也從這天起算。營業日本身照樣全部用（算出關日要用）。
     回傳 (app_progress, app_progress_date) 兩張表。
     """
     progress_rows, date_rows = [], []
     days = sorted(trading_days)
     if day in days:
         i = days.index(day)
+        start = bisect.bisect_left(days, data_start) if data_start else 0
         future = add_future_days(days, set(holidays))   # 已知的營業日 + 推算的未來營業日（算處置起訖、出關用）
         listed = listed_days_by_stock(clauses)
         punished = punishments_by_stock(punishes)
 
         # stocks（stage_watched_stock）照理就是這些；保險：再和引擎自己的 30 日窗口交集（資料有缺時，view 的日子可能和這裡不一樣）
-        recent = set(days[max(0, i - (rules.WATCH_WINDOW_DAYS - 1)):i + 1])
+        recent = set(days[max(start, i - (rules.WATCH_WINDOW_DAYS - 1)):i + 1])
         for stock in sorted(s for s in stocks if s in listed and recent & listed[s].keys()):
-            row, counted = one_stock_one_day(stock, listed[stock], punished.get(stock, []), days, future, i)
+            row, counted = one_stock_one_day(stock, listed[stock], punished.get(stock, []), days, future, i, start)
             progress_rows.append(row)
             for path, dates in counted.items():
                 for counted_date in dates:

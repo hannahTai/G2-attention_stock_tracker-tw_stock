@@ -9,6 +9,7 @@
 transform_xxx 都用 @app.task 註冊成 Celery 任務（見 common/worker.py）；upsert_stage、save 這些是任務共用的小函式，不是任務。
 """
 import pandas as pd
+import sqlalchemy
 
 from common import date_utils, repository
 from common.date_utils import parse_yyyymmdd, to_yyyymmdd
@@ -37,6 +38,10 @@ def upsert_stage(tables: dict[str, pd.DataFrame], version, clear_day=None) -> in
 
     with repository.get_engine().begin() as conn:
         if clear_day is not None:
+            # 同一天同時只讓一個交易清、寫：那天還沒有列的話 has_newer_rows 的 FOR UPDATE 鎖不到東西，
+            # 舊的交易會在新的寫完之後把新的列刪掉、換成舊的。交易結束自動放開
+            lock_key = f"{','.join(sorted(tables))}/{clear_day}"
+            conn.execute(sqlalchemy.text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": lock_key})
             day_column = {name: STAGE_KEYS[name][0] for name in tables}
             if any(repository.has_newer_rows(conn, name, day_column[name], clear_day, STAGE_VERSION_COLUMN, version)
                    for name in tables):

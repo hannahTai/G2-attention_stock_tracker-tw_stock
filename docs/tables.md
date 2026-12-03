@@ -30,7 +30,7 @@
 | request_body | TEXT | POST 的參數（JSON 字串）；GET 為 NULL |
 | body | TEXT | API 回應原文（JSON 字串） |
 
-- 例外：`raw_news_detail`（新聞網頁）的 `body` 不是回應原文，是 `crawl_news_detail` 組的 JSON（`<head>`、轉址後的網址、全文有幾個字），全文不存；`raw_key` 是 32 個字的 news_id；沒打的（Google 轉址、內部網址、轉址超過 5 次）`http_status` 為 NULL，`final_url` 記原本的連結。
+- 例外：`raw_news_detail`（新聞網頁）的 `body` 不是回應原文，是 `crawl_news_detail` 組的 JSON（`<head>`、轉址後的網址、全文有幾個字），全文不存；`raw_key` 是 32 個字的 news_id；沒打的（Google 轉址、內部網址、轉址超過 5 次）`http_status` 為 NULL，`final_url` 記原本的連結；重試用完還是連不上的（`problem` 以「一直連不上」開頭）`http_status` 也是 NULL，1 天後再抓；內容解不開的（壓縮壞掉）`http_status` 也是 NULL、`body` 是空的，不再抓。
 
 | 表 | raw_key | 整理成 |
 |---|---|---|
