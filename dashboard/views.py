@@ -45,13 +45,16 @@ CLAUSE_NAMES = {
 }
 
 # 總覽的分區：(代號, 標題, 說明＝分頁 ⓘ 裡這一區是什麼)。每檔只會在一區（section_of() 決定），所以各區加起來＝全部
-# 順序照一檔股票會經過的階段：聽牌 → 即將處置 → 處置中 → 明日出關；「其他」（差 2 次以上）檔數多，放最後
+# 順序照急迫程度：影響明天交易的在前（處置中、明日出關、即將處置），再往下是離處置還有幾步（聽牌、差 2 次），
+# 最後是差 3 次的（「差幾次」最多就是 3，因為連 3 日那條一定算得到）：今天被列的、和最近被列過但沒再累積的（冷卻中）
 SECTIONS = [
-    ("one", "聽牌", "下一個交易日再被列注意就處置"),
-    ("soon", "即將處置", "已達處置標準，處置還沒開始"),
     ("punish", "處置中", "正在處置期間：撮合變慢、大額委託要先預收"),
     ("leave_tomorrow", "明日出關", "今天是處置的最後一天，下一個交易日恢復正常交易"),
-    ("rest", "其他", "離處置還差 2 次以上"),
+    ("soon", "即將處置", "已達處置標準，處置還沒開始"),
+    ("one", "聽牌", "下一個交易日再被列注意就處置"),
+    ("two", "差 2 次", "再被列注意 2 次就處置"),
+    ("today", "當日被列", "這個交易日被列注意，離處置還差 3 次"),
+    ("cooling", "冷卻中", "最近 30 個交易日被列過，之後沒再累積；滿 30 個交易日沒再被列就移出名單"),
 ]
 
 # 總覽的分頁＝全部＋各分區，數字加起來一樣
@@ -66,14 +69,16 @@ EMPTY_TEXT = {
     "soon": "沒有即將處置的股票",
     "punish": "沒有處置中的股票",
     "leave_tomorrow": "沒有明日出關的股票",
-    "rest": "沒有差 2 次以上的股票",
+    "two": "沒有差 2 次的股票",
+    "today": "今天沒有新被列注意的股票",
+    "cooling": "沒有冷卻中的股票",
 }
 
 # 「只看」篩選：和分頁不同，一檔可以同時符合好幾個，所以做成可以開關的篩選，不當分頁。
-# 畫面上前面加資料的日期（filter_labels，例如「11/20 注意股」）：看的常常不是今天的資料，寫「今日」會誤會
+# 寫「當日」不寫「今日」：交易日選單可以看以前的某一天，「當日」指的是選的那天
 FILTERS = [
-    ("listed", "注意股"),
-    ("leave_today", "出關"),
+    ("listed", "當日注意股"),
+    ("leave_today", "當日出關"),
 ]
 FILTER_KEYS = [key for key, _ in FILTERS]
 
@@ -270,7 +275,8 @@ def filters_of(card: dict) -> set[str]:
 
 def section_of(card: dict) -> str:
     """「全部」分頁放哪一區（SECTIONS 的代號）。處置最後一天的放「明日出關」；
-    今天出關的放「其他」，但如果又只差 1 次，放「聽牌」。
+    其他的照還差幾次：1 次＝聽牌、2 次＝差 2 次；差 3 次的，當日被列的放「當日被列」，沒有的放「冷卻中」
+    （今天出關的也照這個分）。
 
     >>> section_of({"trade_date": datetime.date(2026, 5, 11), "resume_date": datetime.date(2026, 5, 11), "steps_left": 1})
     'one'
@@ -283,11 +289,16 @@ def section_of(card: dict) -> str:
         return "leave_tomorrow"
     if state in ("soon", "punish"):
         return state
-    return "one" if card.get("steps_left") == 1 else "rest"
+    steps = card.get("steps_left")
+    if steps == 1:
+        return "one"
+    if steps == 2:
+        return "two"
+    return "today" if card.get("is_listed_today") else "cooling"
 
 
 def sort_key(card: dict) -> tuple:
-    """總覽的順序：分區照 SECTIONS → 處置中快出關的在前 → 差幾次少的在前 → 進度條填得多的在前 → 代號。
+    """總覽的順序：分區照 SECTIONS → 處置中快出關的在前 → 差幾次少的在前 → 冷卻中最近被列的在前 → 進度條填得多的在前 → 代號。
 
     「填得多」＝卡片上那條進度條（card_progress）填滿的格子÷總格數，和眼睛看到的一樣；沒有進度條的排在後面。
     """
@@ -295,7 +306,9 @@ def sort_key(card: dict) -> tuple:
     end = card.get("period_end")
     bar = card_progress(card)
     filled = sum(bar["kept_cells"]) / bar["threshold"] if bar else 0
-    return order, end.toordinal() if end else 0, card.get("steps_left") or 99, -filled, card["stock_id"]
+    last = card.get("last_listed_date")
+    return (order, end.toordinal() if end else 0, card.get("steps_left") or 99, -(last.toordinal() if last else 0),
+            -filled, card["stock_id"])
 
 
 # ---------- 2. 處置的措施 ----------
@@ -387,17 +400,17 @@ def headline(card: dict) -> dict:
         return {"text": f"{md(start)} 起處置" if start else "達標", "kind": "orange"}
     if state == "punish":   # 處置最後一天（明日出關）用紫色，和標籤、卡片顏色一樣
         return {"text": f"{md(card['resume_date'])} 出關", "kind": "violet" if card.get("period_end") == card["trade_date"] else "seal"}
-    steps = card.get("steps_left")   # 當天出關也一樣寫差幾次（處置結束了，看的是下一次），「11/20 出關」放小標籤
+    steps = card.get("steps_left")   # 當天出關也一樣寫差幾次（處置結束了，看的是下一次），「當日出關」放小標籤
     return {"text": f"差 {steps} 次", "kind": "amber" if steps == 1 else "quiet"}
 
 
 def tags(card: dict) -> list[dict]:
     """狀態標籤（kind 對應 CSS 的 class）。main＝主要狀態，和分頁名稱同一個詞（即將處置、處置中、聽牌），最多一個、放第一個；
     處置最後一天的主要標籤是「明日出關」（和分頁同名），不另外標處置中。
-    其他是次要標籤（第二次處置、「11/20 出關」、聽牌、再處置為第二次、「11/20 注意股」，日期是資料的那天）。
+    其他是次要標籤（第二次處置、「當日出關」、聽牌、再處置為第二次、「當日注意股」，當日＝資料的那天）。
     「再處置為第二次」：差 1 次、而且規則引擎算出再處置會是 30 個營業日內第二次（next_punish_round）。
-    「11/20 注意股」＝那天被列注意（任何一款，不管算不算次數），每種卡片都標。當天出關的卡片和一般卡片一樣（大字寫差幾次），
-    只多一個「11/20 出關」小標籤；又只差 1 次的，主要標籤是聽牌。
+    「當日注意股」＝那天被列注意（任何一款，不管算不算次數），每種卡片都標。當天出關的卡片和一般卡片一樣（大字寫差幾次），
+    只多一個「當日出關」小標籤；又只差 1 次的，主要標籤是聽牌。
     即將處置是推算還是已公布，看大字（「達標」或「11/23 起處置」）。總覽和個股頁都全部顯示。
 
     >>> [t["text"] for t in tags({"trade_date": datetime.date(2026, 11, 20), "punished_by": "streak3"})]
@@ -424,13 +437,13 @@ def tags(card: dict) -> list[dict]:
     if state == "punish" and round_of(card.get("measure_type")) == 2:
         result.append({"text": "第二次處置", "kind": "mut", "main": False})
     if card.get("resume_date") == day:
-        result.append({"text": f"{md(day)} 出關", "kind": "ok", "main": False})
+        result.append({"text": "當日出關", "kind": "ok", "main": False})
     if state != "one" and one_step:   # 處置中又差 1 次就會再處置
         result.append({"text": "聽牌", "kind": "amber", "main": False})
     if one_step and card.get("next_punish_round") == 2:   # 規則引擎算的：再處置的話，30 個營業日內第二次（全部委託都要預收）
         result.append({"text": "再處置為第二次", "kind": "mut", "main": False})
     if card.get("is_listed_today"):
-        result.append({"text": f"{md(day)} 注意股", "kind": "acc", "main": False})
+        result.append({"text": "當日注意股", "kind": "acc", "main": False})
     return result
 
 
@@ -447,6 +460,10 @@ def facts(card: dict) -> list[tuple[str, str]]:
         rows.append(("恢復交易", md(card.get("resume_date"))))
     elif state == "soon":
         rows.append(("達標", f"{met_paths(card.get('punished_by'))}，等官方公布處置日期"))
+    elif state == "steps" and section_of(card) == "cooling" and card.get("last_listed_date"):
+        rows.append(("上次被列", md(card["last_listed_date"])))
+        if card.get("leave_watch_date"):
+            rows.append(("移出名單", md(card["leave_watch_date"])))
     elif state == "punish":
         rule = rule_for(round_of(card.get("measure_type")), card.get("period_start"), card.get("match_interval_minutes"))
         rows.append(("撮合", f"約每 {rule['minutes']} 分鐘一次"))
@@ -568,20 +585,11 @@ def matches(card: dict, search: str) -> bool:
     return text in card["stock_id"].casefold() or text in (card.get("stock_name") or "").casefold()
 
 
-def filter_labels(day: datetime.date) -> list[tuple[str, str]]:
-    """「只看」篩選的（代號, 名稱），名稱前面加資料的日期。
-
-    >>> filter_labels(datetime.date(2026, 11, 20))
-    [('listed', '11/20 注意股'), ('leave_today', '11/20 出關')]
-    """
-    return [(key, f"{md(day)} {label}") for key, label in FILTERS]
-
-
 def overview(rows: list[dict], tab: str = "all", only: str = "", search: str = "") -> dict:
     """總覽：一天所有上市公司分成五區（SECTIONS）。分頁＝分區（加起來等於全部），「只看」是另外疊上去的篩選。
 
     分頁上的數字固定是這一天的總數，不跟著「只看」改變：數字本身就是資訊（今天處置中 3 檔），
-    跟著篩選跳反而會讓人誤會（開「11/20 注意股」時處置中變 0，像是沒有人在處置）。
+    跟著篩選跳反而會讓人誤會（開「當日注意股」時處置中變 0，像是沒有人在處置）。
     「只看」的數字跟著分頁：這個分頁裡有幾檔符合，也就是點了會看到幾檔。
 
     回傳 tab、only、search（看不懂的值換成預設）、counts（各分頁幾檔）、

@@ -97,21 +97,22 @@ def overview_html(data: dict, dates: list[datetime.date], requested: datetime.da
         return view_query({**current, **changes})
 
     back_query = view_query({"tab": page["tab"], "only": page["only"], "q": page["search"]}, wall=False)
-    filters = views.filter_labels(day)   # 「11/20 注意股」：前面加資料的日期
+    filters = views.FILTERS
     return render("overview.html", day=day, notice=notice_text(requested, day), back_query=back_query, current_view="wall",
                   dates=picker_dates(dates, day), tabs=views.TABS, filters=filters,
                   only_label=dict(filters).get(page["only"], ""),
                   empty_text=views.EMPTY_TEXT, tab_notes=views.TAB_NOTES, url_with=url_with, **page)
 
 
-def home_html(data: dict, requested: datetime.date | None = None) -> str:
+def home_html(data: dict, dates: list[datetime.date], requested: datetime.date | None = None) -> str:
     """首頁：全幅報價牆（static/home.js 畫在 canvas 上）。data 是 API /cards 的回應。
     牆上放總覽列出的股票（四條路徑都是 0 的不放，views.overview 已濾掉），照分組的順序；每檔的內容見 views.home_stock。"""
     day = data["trade_date"]
     page = views.overview(data["cards"])
     stocks = [views.home_stock(c) for g in page["groups"] for c in g["cards"]]
     return render("home.html", day=day, notice=notice_text(requested, day), current_view="home", stocks=stocks,
-                  counts=page["counts"], total=len(stocks))
+                  counts=page["counts"], dates=picker_dates(dates, day), tabs=views.TABS,
+                  home_query=lambda date: urllib.parse.urlencode({"date": date}))   # 交易日選單：首頁只換日期
 
 
 def stock_html(detail: dict, requested: datetime.date | None = None, back_params: dict | None = None, embed: bool = False,

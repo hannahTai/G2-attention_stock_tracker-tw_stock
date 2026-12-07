@@ -6,29 +6,31 @@ from tests.web_fixtures import CARDS, DAY, NEXT, card_of, make_card, stats_respo
 
 
 def section_names(page: dict, key: str) -> list[str]:
-    """key="cards"：「其他」以外的各組接在一起；其他 key：那一組。"""
-    return [c["name"] for g in page["groups"] if (g["key"] != "rest" if key == "cards" else g["key"] == key) for c in g["cards"]]
+    """key="cards"：處置相關和聽牌（差 2 次、差 3 次以外）的各組接在一起；其他 key：那一組。"""
+    calm = {"two", "today", "cooling"}
+    return [c["name"] for g in page["groups"] if (g["key"] not in calm if key == "cards" else g["key"] == key) for c in g["cards"]]
 
 
 # ---------- 總覽 ----------
 def test_tabs_add_up_to_all():
     counts = views.overview([dict(c) for c in CARDS])["counts"]
-    assert [counts[k] for k in ("one", "soon", "punish", "leave_tomorrow", "rest")] == [1, 1, 0, 1, 1]   # 丙公司今天處置最後一天
+    keys = ("punish", "leave_tomorrow", "soon", "one", "two", "today", "cooling")
+    assert [counts[k] for k in keys] == [0, 1, 1, 1, 1, 0, 0]   # 丙公司今天處置最後一天
     assert counts["all"] == 4
 
 
 def test_all_tab_is_not_grouped_but_follows_the_stages():
     page = views.overview([dict(c) for c in CARDS])
-    assert [g["key"] for g in page["groups"]] == ["one", "soon", "leave_tomorrow", "rest"]   # 照階段分組，沒有股票的組（處置中）不放
-    assert [g["label"] for g in page["groups"]][0] == "聽牌" and page["groups"][0]["note"] == views.TAB_NOTES["one"]
-    assert section_names(page, "cards") == ["乙公司", "丁公司", "丙公司"]     # 聽牌 → 即將處置 → 處置中
+    assert [g["key"] for g in page["groups"]] == ["leave_tomorrow", "soon", "one", "two"]   # 照急迫程度分組，沒有股票的組不放
+    assert [g["label"] for g in page["groups"]][0] == "明日出關" and page["groups"][0]["note"] == views.TAB_NOTES["leave_tomorrow"]
+    assert section_names(page, "cards") == ["丙公司", "丁公司", "乙公司"]     # 明日出關 → 即將處置 → 聽牌
 
 
 def test_only_filter_counts_and_filtering():
     page = views.overview([dict(c) for c in CARDS])
     assert page["filter_counts"]["listed"] == 3 and "leave_tomorrow" not in page["filter_counts"]   # 明日出關是分頁，不是篩選
     filtered = views.overview([dict(c) for c in CARDS], only="listed")
-    assert section_names(filtered, "cards") == ["乙公司", "丁公司"] and section_names(filtered, "rest") == ["甲公司"]
+    assert section_names(filtered, "cards") == ["丁公司", "乙公司"] and section_names(filtered, "two") == ["甲公司"]
     old_url = views.overview([dict(c) for c in CARDS], only="leave_tomorrow")   # 舊網址：換成明日出關分頁
     assert old_url["tab"] == "leave_tomorrow" and section_names(old_url, "cards") == ["丙公司"]
     assert filtered["counts"] == views.overview([dict(c) for c in CARDS])["counts"]   # 分頁數字是當天總數，不跟著篩選變
@@ -64,7 +66,7 @@ def test_resume_day_with_one_step_goes_to_one_section():
                         closest_path="streak3", period_start=datetime.date(2026, 11, 13),
                         period_end=datetime.date(2026, 11, 19), resume_date=DAY, measure_type="第一次處置", **NEXT)
     page = views.overview([resumed])
-    assert section_names(page, "cards") == ["己公司"] and section_names(page, "rest") == []
+    assert section_names(page, "cards") == ["己公司"] and section_names(page, "two") == []
     steps = views.stock_page(stock_detail(resumed))["timeline"]
     assert ("11/13–11/19" in [s.when for s in steps]) and ("出關，恢復正常交易" in [s.text for s in steps])
 
@@ -98,13 +100,26 @@ def test_stock_page_paths_and_notice_record():
     assert [c.kind for c in page["cells"]] == ["none", "none", "counted"]
 
 
-def test_rest_is_sorted_by_progress():
-    """一樣差 3 次：進度條（差 3 次的那條）填得多的在前。"""
-    low = make_card("1001", "少", streak3=0, streak5=0, in10=0, in30=1, steps_left=3, closest_path="streak3",
+def test_cooling_is_sorted_by_progress():
+    """一樣差 3 次（冷卻中）：進度條（差 3 次的那條）填得多的在前。"""
+    low = make_card("1001", "少", is_listed_today=0, streak3=0, streak5=0, in10=0, in30=1, steps_left=3, closest_path="streak3",
                     streak3_left=3, streak5_left=5, in10_left=6, in30_left=11)
-    high = make_card("1002", "多", streak3=0, streak5=0, in10=3, in30=3, steps_left=3, closest_path="streak3",
+    high = make_card("1002", "多", is_listed_today=0, streak3=0, streak5=0, in10=3, in30=3, steps_left=3, closest_path="streak3",
                      streak3_left=3, streak5_left=5, in10_left=3, in30_left=9)   # 10 日內 3/6 也差 3 次：進度條放這條
-    assert section_names(views.overview([low, high]), "rest") == ["多", "少"]
+    assert section_names(views.overview([low, high]), "cooling") == ["多", "少"]
+
+
+def test_three_steps_split_by_listed_today_and_cooling_shows_dates():
+    """差 3 次：當日被列的放「當日被列」；沒有的放「冷卻中」，寫上次被列、哪天移出名單，最近被列的在前。"""
+    base = {"streak3": 0, "streak5": 0, "in10": 1, "in30": 1, "steps_left": 3, "closest_path": "streak3"}
+    today = make_card("3001", "今", **base)
+    old = make_card("3002", "舊", is_listed_today=0, last_listed_date=datetime.date(2026, 11, 2),
+                    leave_watch_date=datetime.date(2026, 12, 14), **base)
+    new = make_card("3003", "新", is_listed_today=0, last_listed_date=datetime.date(2026, 11, 18),
+                    leave_watch_date=datetime.date(2027, 1, 4), **base)
+    page = views.overview([old, today, new])
+    assert section_names(page, "today") == ["今"] and section_names(page, "cooling") == ["新", "舊"]
+    assert views.facts(new) == [("上次被列", "11/18"), ("移出名單", "01/04")]
 
 
 def test_search_filters_cards_but_keeps_tab_counts():
@@ -145,7 +160,7 @@ def test_stats_page_without_next_trading_days_does_not_break():
 def test_one_step_card_warns_when_next_punishment_is_the_second():
     """聽牌、規則引擎算出再處置是 30 個營業日內第二次：多一個「再處置為第二次」小標籤。"""
     texts = [t["text"] for t in views.tags(card_of("2222"))]   # 乙公司：聽牌、next_punish_round＝2
-    assert texts == ["聽牌", "再處置為第二次", "11/20 注意股"]
+    assert texts == ["聽牌", "再處置為第二次", "當日注意股"]
     assert "再處置為第二次" not in [t["text"] for t in views.tags(make_card("7777", "庚公司", steps_left=1))]
 
 

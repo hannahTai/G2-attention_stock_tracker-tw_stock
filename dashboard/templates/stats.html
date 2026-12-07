@@ -16,15 +16,7 @@
 
 {% block header_right %}
 <div class="stats-head" id="stats-head">
-{# 交易日選單：和卡片牆一樣 #}
-<details class="datepick">
-  <summary>交易日 <span class="mono">{{ roc(day) }}</span></summary>
-  <nav class="datepick-list" aria-label="交易日">
-    {% for d in dates %}
-    <a href="?{{ stats_query(date=ymd(d)) }}" {% if d == day %}aria-current="date"{% endif %}><span class="mono">{{ roc(d) }}</span></a>
-    {% endfor %}
-  </nav>
-</details>
+{{ datepick(day, dates, stats_query) }}
 </div>
 {% endblock %}
 

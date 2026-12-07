@@ -17,7 +17,7 @@
 
 <div class="topbar hudtop">
   {{ nav(current_view, day) }}
-  <div class="topbar-right">{{ topbar_end(day) }}</div>
+  <div class="topbar-right">{{ datepick(day, dates, home_query) }}{{ topbar_end(day) }}</div>
 </div>
 
 <section class="title" id="main">
@@ -26,10 +26,17 @@
   <p>點一檔被盯上的股票，看它還差幾次會被處置、哪天開始受限。</p>
   <p class="hint">滾輪或拖曳可以捲動報價牆。{% if notice %}<br>{{ notice }}{% endif %}</p>
   <div class="targets" aria-label="到卡片牆">
-    {% for key, label, color in [("one", "聽牌", "amber"), ("soon", "即將處置", "orange"), ("punish", "處置中", "seal")] %}
-    <a href="?view=wall&amp;tab={{ key }}&amp;date={{ ymd(day) }}" style="--c: var(--{{ color }})"><i></i>{{ label }} {{ counts[key] }}</a>
+    {# 卡片牆的每個分頁（順序、色點和卡片牆一樣，急迫的在前），分兩行：上面四個處置的狀態，下面差 2 次、當日被列、冷卻中；0 檔的淡一點。
+       有 JavaScript 時按了是篩選背後的報價牆（預設全選；按一下關掉那一區、再按打開，只亮選了的那幾區，home.js）；沒有時照樣是到卡片牆那個分頁的連結 #}
+    {% set dot = {"punish": "var(--seal)", "leave_tomorrow": "var(--violet)", "soon": "var(--orange)", "one": "var(--amber)",
+                  "two": "var(--two)", "today": "var(--today)", "cooling": "var(--cool)"} %}
+    {% for row in [["punish", "leave_tomorrow", "soon", "one"], ["two", "today", "cooling"]] %}
+    <div class="targets-row">
+      {% for key, label in tabs if key in row %}
+      <a href="?view=wall&amp;tab={{ key }}&amp;date={{ ymd(day) }}" data-section="{{ key }}" aria-pressed="true" style="--c: {{ dot[key] }}"{% if not counts[key] %} class="zero"{% endif %}><i></i>{{ label }} <span class="count">{{ counts[key] }}</span></a>
+      {% endfor %}
+    </div>
     {% endfor %}
-    <a href="?view=wall&amp;date={{ ymd(day) }}" class="all">全部 {{ total }} 檔 →</a>
   </div>
 </section>
 

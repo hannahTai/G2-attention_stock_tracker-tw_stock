@@ -82,7 +82,7 @@ def page_html(params) -> tuple[str, int]:
             from_home = params.get("from") == "home"   # 從首頁點進來：返回連結回首頁
             return render.stock_html(client.stock(stock_id, requested), requested, back_params, embed, from_home), 200
         if not is_wall(params):
-            return render.home_html(client.cards(requested), requested), 200
+            return render.home_html(client.cards(requested), client.dates(), requested), 200
         return render.overview_html(client.cards(requested), client.dates(), requested,
                                     params.get("tab", "all"), params.get("only", ""), params.get("q", "")), 200
     except client.ApiError as exc:

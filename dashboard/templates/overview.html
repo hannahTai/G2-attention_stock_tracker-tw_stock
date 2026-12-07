@@ -2,15 +2,7 @@
 
 {# 網址參數：date（交易日）、tab（分頁）、only（只看）、q（搜尋）。url_with() 會把目前的參數帶上，只換指定的那個。 #}
 {% block header_right %}
-{# 交易日選單：一直顯示，也是看資料是哪一天的地方 #}
-<details class="datepick">
-  <summary>交易日 <span class="mono">{{ roc(day) }}</span></summary>
-  <nav class="datepick-list" aria-label="交易日">
-    {% for d in dates %}
-    <a href="?{{ url_with(date=ymd(d)) }}" {% if d == day %}aria-current="date"{% endif %}><span class="mono">{{ roc(d) }}</span></a>
-    {% endfor %}
-  </nav>
-</details>
+{{ datepick(day, dates, url_with) }}
 {% endblock %}
 
 {% block content %}
@@ -39,7 +31,7 @@
   {% endfor %}
 {# 搜尋框（「只看」這一列的最右邊，只有卡片牆有）是一般的 <form method="get">：按 Enter 會換成 ?q=輸入的字，只留代號或名稱符合的卡片（分頁、只看照舊） #}
 <form class="search" method="get" role="search">
-  <input type="search" name="q" value="{{ search or '' }}" placeholder="搜尋代號或名稱，例如 2330…" aria-label="搜尋代號或名稱" autocomplete="off">
+  <input type="search" name="q" value="{{ search or '' }}" placeholder="搜尋代號或名稱…" aria-label="搜尋代號或名稱" autocomplete="off">
   <input type="hidden" name="view" value="wall">
   <input type="hidden" name="date" value="{{ ymd(day) }}">
   {% if tab != 'all' %}<input type="hidden" name="tab" value="{{ tab }}">{% endif %}

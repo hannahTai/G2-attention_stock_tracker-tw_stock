@@ -3,7 +3,7 @@
    最上面一條固定的導覽列（和首頁同一條）：左邊分頁，右邊各頁自己的東西（header_right：總覽、統計頁是交易日選單和搜尋框，個股頁沒有）、資料截至哪天、深淺色切換。網站名稱只在首頁顯示，其他頁直接從內容開始。
    首頁（home.html）不用這一頁的版面、頁尾：換掉 page 整塊，自己排；body_attrs、viewport、extra_head 給它加 class、全螢幕和自己的 CSS。
    lang：讀螢幕軟體用中文唸；跳到主要內容：鍵盤使用者不用每頁都先跳過標題、交易日選單 #}
-{% from "_nav.html" import nav, topbar_end %}
+{% from "_nav.html" import nav, topbar_end, datepick %}
 <!doctype html>
 <html lang="zh-Hant-TW">
 <head>

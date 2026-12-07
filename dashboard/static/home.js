@@ -23,6 +23,9 @@
 
   // 報價牆
   const cv = $('feed'), ctx = cv.getContext('2d');
+  // 篩選：只亮選了的那幾區（views.SECTIONS 的代號），其他淡掉；一開始選哪幾區照主標框按鈕的 aria-pressed（home.html：預設全選）
+  const only = new Set([...document.querySelectorAll('.targets a[aria-pressed="true"]')].map(a => a.dataset.section));
+  const shown = cell => only.has(cell.stock.section);
   let W, H, dpr, cols, rows, cw, ch = 92, cells = [], stockCells = [], sweep = null;   // stockCells：有股票的格子（閃框、點擊、鎖定只找這些）
   let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   function build() {
@@ -74,6 +77,7 @@
       const s = cell.stock, px = R.x + 14, py = R.y + 30;
       if (s) {
         const c = tone(toneOf(s));
+        ctx.globalAlpha = shown(cell) ? 1 : .15;   // 篩選時不是這一區的淡掉
         ctx.fillStyle = c; ctx.fillRect(R.x + 1, R.y + 1, 3, R.h - 1);
         ctx.font = '600 19px "IBM Plex Mono", Consolas, monospace'; ctx.fillStyle = tone('ink'); ctx.fillText(s.id, px, py);
         ctx.font = '500 13px "Noto Sans TC", sans-serif'; ctx.fillStyle = tone('muted'); ctx.fillText(s.name, px, py + 22);
@@ -84,6 +88,7 @@
           if (s.change) { ctx.font = '600 12px "IBM Plex Mono", Consolas, monospace'; ctx.fillStyle = tone({ up: 'up', down: 'down' }[s.change.kind] || 'faint'); ctx.fillText(s.change.text, rx, py + 18); }
           ctx.textAlign = 'left';
         }
+        ctx.globalAlpha = 1;
       } else {
         const fl = ((t / 900 + cell.flick * 10) % 10) < .08;
         ctx.font = '500 17px "IBM Plex Mono", Consolas, monospace'; ctx.fillStyle = tone(fl ? 'deco-hi' : 'deco'); ctx.fillText(cell.code, px, py);
@@ -93,7 +98,7 @@
     }
     // 自動偵測：每隔一段時間在一檔看得到的股票上閃一個框
     if (t - lastPing > 1300) {
-      const vis = stockCells.filter(c => c !== locked && (() => { const R = cellRect(c); return R.y > 0 && R.y + R.h < H; })());
+      const vis = stockCells.filter(c => c !== locked && shown(c) && (() => { const R = cellRect(c); return R.y > 0 && R.y + R.h < H; })());
       if (vis.length) pings.push({ cell: vis[Math.floor(Math.random() * vis.length)], t0: t });
       lastPing = t;
     }
@@ -123,7 +128,7 @@
   const box = $('tbox'), label = $('tlabel');
   const B = { x: innerWidth / 2 - 60, y: innerHeight / 2 - 40, w: 120, h: 80 };
   let pointer = null, lastMove = -1e9;
-  const hitCell = (x, y) => stockCells.find(c => { const R = cellRect(c); return x >= R.x && x < R.x + R.w && y >= R.y && y < R.y + R.h; });
+  const hitCell = (x, y) => stockCells.find(c => { if (!shown(c)) return false; const R = cellRect(c); return x >= R.x && x < R.x + R.w && y >= R.y && y < R.y + R.h; });
   let vel = 0, lastManual = -1e9, drag = null, dragged = false;
   cv.addEventListener('wheel', e => { if (e.ctrlKey) return;   // 觸控板捏合、Ctrl＋滾輪：照瀏覽器縮放
     e.preventDefault(); vel += -e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1) * .12; lastManual = performance.now(); }, { passive: false });
@@ -183,6 +188,18 @@
   });
   $('pClose').addEventListener('click', unlock);
 
+  // 主標框裡的分頁按鈕：按一下關掉那一區、再按打開；Ctrl／⌘／Shift 點照樣開卡片牆
+  const targets = document.querySelectorAll('.targets a[data-section]');
+  for (const a of targets) a.addEventListener('click', e => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    const key = a.dataset.section;
+    if (only.has(key)) only.delete(key); else only.add(key);
+    a.setAttribute('aria-pressed', String(only.has(key)));
+    pings = [];
+    if (locked && !shown(locked)) unlock();
+  });
+
   // 看個股頁：從下面拉出（static/sheet.js，和卡片牆同一種面板，矮一點）；關掉後焦點回到「看個股頁」
   const sheet = Sheet.create({ short: true });
   $('pGo').addEventListener('click', e => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || !locked) return; e.preventDefault(); sheet.open(stockHref(locked.stock), $('pGo')); });
@@ -204,7 +221,7 @@
     const dt = Math.min(64, t - prev); prev = t;
     offset += vel * dt / 16.7; vel *= Math.pow(.9, dt / 16.7); if (Math.abs(vel) < .01) vel = 0;   // 慣性
     const idle = performance.now() - lastManual, auto = idle < 3000 ? 0 : Math.min(1, (idle - 3000) / 1500);
-    if (!drag) offset += dt * .035 * auto;
+    if (!drag && !locked) offset += dt * .035 * auto;   // 點了一檔（鎖定、小卡開著）：自動捲動停下，那一格待在原地；解除鎖定後接回
     const px = pointer ? (pointer.x / W - .5) * -36 : 0, py = pointer ? (pointer.y / H - .5) * -24 : 0;
     const tx = px + Math.sin(t / 4200) * 16, ty = py + Math.cos(t / 5300) * 10;
     const f = 1 - Math.pow(1 - .04, dt / 16.7); pan.x += (tx - pan.x) * f; pan.y += (ty - pan.y) * f;

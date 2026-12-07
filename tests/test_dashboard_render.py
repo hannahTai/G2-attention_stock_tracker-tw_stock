@@ -21,15 +21,15 @@ def tab_count(page: str, label: str) -> int:
 # ---------- 總覽 ----------
 def test_overview_tabs_add_up_to_all():
     page = overview()
-    sections = [tab_count(page, label) for label in ("聽牌", "即將處置", "處置中", "明日出關", "其他")]
-    assert sections == [1, 1, 0, 1, 1]   # 丙公司今天處置最後一天：在明日出關
+    sections = [tab_count(page, label) for label in ("處置中", "明日出關", "即將處置", "聽牌", "差 2 次", "當日被列", "冷卻中")]
+    assert sections == [0, 1, 1, 1, 1, 0, 0]   # 丙公司今天處置最後一天：在明日出關
     assert tab_count(page, "全部") == sum(sections) == 4
 
 
 def test_all_tab_has_no_section_titles_and_cards_follow_the_stages():
     page = overview()
     assert "sec-title" not in page
-    order = [page.index(name) for name in ("乙公司", "丁公司", "丙公司", "甲公司")]   # 聽牌 → 即將處置 → 處置中 → 其他
+    order = [page.index(name) for name in ("丙公司", "丁公司", "乙公司", "甲公司")]   # 明日出關 → 即將處置 → 聽牌 → 差 2 次
     assert order == sorted(order)
 
 
@@ -37,12 +37,12 @@ def test_tab_notes_are_in_the_tabs():
     page = overview()
     assert '<span class="tip">下一個交易日再被列注意就處置</span>' in page
     tabs = page[page.index('<nav class="tabs"'):page.index("</nav>", page.index('<nav class="tabs"'))]
-    assert tabs.count('class="info"') == 5   # 「全部」沒有
+    assert tabs.count('class="info"') == 7   # 「全部」沒有
 
 
 def test_only_filter_counts_and_filtering():
     page = overview()
-    assert tab_count(page, "11/20 注意股") == 3 and tab_count(page, "明日出關") == 1
+    assert tab_count(page, "當日注意股") == 3 and tab_count(page, "明日出關") == 1
     filtered = overview(only="leave_tomorrow")
     assert "丙公司" in filtered and "甲公司" not in filtered
     assert tab_count(filtered, "全部") == 4 and tab_count(filtered, "聽牌") == 1    # 分頁數字是當天總數，不跟著篩選變
@@ -165,13 +165,13 @@ def test_page_links_fonts_and_css():
 
 def test_zero_filter_is_not_a_link():
     page = overview()
-    assert '<span class="chip zero" aria-disabled="true">11/20 出關 <span class="count">0</span></span>' in page
+    assert '<span class="chip zero" aria-disabled="true">當日出關 <span class="count">0</span></span>' in page
     assert "only=leave_today" not in page
 
 
 def test_empty_filter_result_explains_and_offers_to_clear():
     page = overview(only="leave_today")   # 網址自己打 only=leave_today，但這天沒有
-    assert "11/20 沒有符合「11/20 出關」的股票" in page and '<a href="?view=wall&amp;date=20261120">清除篩選</a>' in page
+    assert "11/20 沒有符合「當日出關」的股票" in page and '<a href="?view=wall&amp;date=20261120">清除篩選</a>' in page
 
 
 def test_empty_tab_says_which_kind_is_missing():
@@ -180,14 +180,14 @@ def test_empty_tab_says_which_kind_is_missing():
     assert "這個分頁沒有股票" not in page
 
 
-def test_rest_is_its_own_group_with_steps_left():
-    page = overview(tab="rest")   # 甲公司：差 2 次
-    assert 'class="group-rows g-rest"' in page and "差 2 次" in page
+def test_two_steps_is_its_own_group():
+    page = overview(tab="two")   # 甲公司：差 2 次
+    assert 'class="group-rows g-two"' in page and "差 2 次" in page
 
 
-def test_rest_lists_every_stock_without_more_button():
+def test_group_lists_every_stock_without_more_button():
     many = [make_card(f"{2000 + i}", f"公司{i}") for i in range(14)]
-    page = overview(tab="rest", cards=many)
+    page = overview(tab="two", cards=many)
     assert all(f"公司{i}" in page for i in range(14)) and "顯示其餘" not in page
 
 
@@ -204,8 +204,8 @@ def test_no_disposition_says_none():
 
 
 def test_filter_counts_follow_the_tab():
-    assert tab_count(overview(), "11/20 注意股") == 3           # 全部：甲、乙、丁
-    assert tab_count(overview(tab="punish"), "11/20 注意股") == 0   # 處置中只有丙，今天沒被列
+    assert tab_count(overview(), "當日注意股") == 3           # 全部：甲、乙、丁
+    assert tab_count(overview(tab="punish"), "當日注意股") == 0   # 處置中只有丙，今天沒被列
     assert tab_count(overview(tab="punish"), "明日出關") == 1
     assert tab_count(overview(tab="punish"), "全部") == 4          # 分頁數字照樣是當天總數
 
@@ -347,16 +347,16 @@ def test_row_shows_the_close_price():
 
 
 def test_leave_today_is_a_normal_card_with_a_small_tag():
-    """11/20 出關和一般卡片一樣：大字寫差幾次、有進度條，只多一個「11/20 出關」小標籤；排序也和一般卡片一樣。"""
+    """當日出關和一般卡片一樣：大字寫差幾次、有進度條，只多一個「當日出關」小標籤；排序也和一般卡片一樣。"""
     left = make_card("8888", "辛公司", steps_left=3, resume_date=DAY, streak5=2, streak5_left=3, in10=2, in30=2,
                      period_start=datetime.date(2026, 11, 6), period_end=datetime.date(2026, 11, 19))
     page = overview(cards=[left])
     card = page.split("辛公司")[1].split("</li>")[0]
-    assert '<span class="sub-tag mut">11/20 出關</span>' in card and "差 3 次" in card and 'class="bar"' in card
+    assert '<span class="sub-tag mut">當日出關</span>' in card and "差 3 次" in card and 'class="bar"' in card
 
 
 def test_rest_is_sorted_by_steps_then_how_full_the_bar_is():
-    """「其他」：差 2 次的在前；一樣差幾次，進度條填得多的（看格子比例）在前。11/20 出關不特別排前面。"""
+    """「其他」：差 2 次的在前；一樣差幾次，進度條填得多的（看格子比例）在前。當日出關不特別排前面。"""
     two = make_card("5001", "差二", steps_left=2, streak5=3, streak5_left=2, streak3_left=3, in10_left=4, in30_left=9)
     full = make_card("5002", "填多", steps_left=3, streak3=0, streak3_left=3, streak5=2, streak5_left=3, in10_left=4, in30_left=9)
     empty = make_card("5003", "空的", steps_left=3, streak3=0, streak3_left=3, streak5=0, streak5_left=5, in10=1, in30=1,
@@ -373,13 +373,13 @@ def test_secondary_tags_sit_next_to_the_name_and_the_group_names_the_state():
 
 
 def test_leave_today_listed_again_shows_sub_tag_and_bar():
-    """11/20 出關又被列、差 1 次：主要標籤是聽牌，「11/20 出關」「11/20 注意股」是小標籤；大字差 1 次，進度條放差 1 次的那條。"""
+    """當日出關又被列、差 1 次：主要標籤是聽牌，「當日出關」「當日注意股」是小標籤；大字差 1 次，進度條放差 1 次的那條。"""
     again = make_card("8888", "辛公司", resume_date=DAY, is_listed_today=1, clauses="1", is_counted_today=1,
                       period_start=datetime.date(2026, 11, 6), period_end=datetime.date(2026, 11, 19),
                       steps_left=1, streak3=2, streak3_left=1, closest_path="streak3")
     page = overview(cards=[again])
     card = page.split("辛公司")[1].split("</li>")[0]
-    assert '<span class="sub-tag mut">11/20 出關</span><span class="sub-tag mut">11/20 注意股</span>' in card
+    assert '<span class="sub-tag mut">當日出關</span><span class="sub-tag mut">當日注意股</span>' in card
     assert 'class="group-rows g-one"' in page
     assert "差 1 次" in card and card.count('<i class="on">') == 2 and "連 3 日列第 1 款" in card
 
@@ -399,7 +399,7 @@ def test_listed_today_cards_get_a_tag():
     page = overview()   # 甲、乙、丁今天被列注意，丙沒有
     for name, listed in (("甲公司", True), ("乙公司", True), ("丁公司", True), ("丙公司", False)):
         card = page.split(name)[1].split("</li>")[0]
-        assert ('<span class="sub-tag mut">11/20 注意股</span>' in card) == listed, name
+        assert ('<span class="sub-tag mut">當日注意股</span>' in card) == listed, name
 
 
 def test_row_sits_in_the_group_of_its_main_state():
@@ -415,7 +415,7 @@ def test_stock_hero_has_tags_bar_and_close():
     """個股頁最上面：標籤在名稱右邊（小框在左、色塊在右）、進度條、底部收盤價；不放公告連結（公開資訊在下面）。"""
     page = render.stock_html(stock_detail(card_of("2222")))   # 乙公司：聽牌、今天被列
     hero = page[page.index('<div class="hero'):page.index("AI 摘要")]
-    assert ('<div class="card-tags"><span class="sub-tag mut">再處置為第二次</span><span class="sub-tag acc">11/20 注意股</span>'
+    assert ('<div class="card-tags"><span class="sub-tag mut">再處置為第二次</span><span class="sub-tag acc">當日注意股</span>'
             '<span class="pill amber">聽牌</span></div>') in hero
     assert 'class="progress"' in hero and 'class="card-foot"' in hero and 'href="#announcements"' not in hero
 
@@ -552,12 +552,13 @@ def test_industry_block_has_rate_bars_and_share_donut():
 
 def test_home_page_puts_the_wall_stocks_in_its_data():
     """首頁：報價牆的股票（卡片牆列出的那些）放在 #home-data 給 home.js；導覽列標首頁、連到卡片牆的分頁。"""
-    page = render.home_html({"trade_date": DAY, "cards": [dict(c) for c in CARDS]})
+    page = render.home_html({"trade_date": DAY, "cards": [dict(c) for c in CARDS]}, [DAY, DAY - datetime.timedelta(days=1)])
     data = json.loads(page.split('id="home-data">')[1].split("</script>")[0])
     by_id = {s["id"]: s for s in data["stocks"]}
     assert data["day"] == "20261120" and by_id["3333"]["status"] == "明日出關" and by_id["2222"]["headline"] == "差 1 次"
     assert 'aria-current="page"><span class="k">HOME</span>首頁' in page
     assert '<a href="?view=wall&amp;tab=one&amp;date=20261120"' in page and "/static/home.js" in page
+    assert '<a href="?date=20261119" ><span class="mono">115/11/19</span></a>' in page   # 首頁也有交易日選單，只換日期
 
 
 def test_error_page_back_link_keeps_the_date():

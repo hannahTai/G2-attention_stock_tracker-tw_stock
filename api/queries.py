@@ -11,6 +11,8 @@ import decimal
 
 import sqlalchemy
 
+from common.rules import WATCH_WINDOW_DAYS
+
 
 def plain(value):
     """資料庫讀出來的值，換成 JSON 好用的樣子。NULL 本來就是 None；DATE、TIMESTAMP、TIME 是 Python 的
@@ -66,15 +68,34 @@ def recent_trade_dates(conn: sqlalchemy.Connection, count: int = 30) -> list[dat
     return _dates(conn, sql, count=count)
 
 
+# 卡片牆、個股頁多給的日期（冷卻中的股票用）：這天（含）以前最後一次被列注意（任何款，和 stage_watched_stock 的範圍一樣）
+LAST_LISTED_COLUMN = """
+    (SELECT MAX(c.trade_date) FROM stage_notice_clause c
+      WHERE c.stock_id = app_card.stock_id AND c.trade_date <= app_card.trade_date) AS last_listed_date
+"""
+
+
+def add_leave_watch_dates(conn: sqlalchemy.Connection, day: datetime.date, rows: list[dict]) -> list[dict]:
+    """每列加 leave_watch_date：最後一次被列之後第 WATCH_WINDOW_DAYS 個交易日，那天起近 30 個交易日都沒被列，移出名單。
+    以後的交易日照 next_trading_days 推算（週一～五扣掉休市日）。"""
+    calendar = trading_days(conn, day, WATCH_WINDOW_DAYS + 1) + next_trading_days(conn, day, WATCH_WINDOW_DAYS)
+    for row in rows:
+        last = row.get("last_listed_date")
+        i = calendar.index(last) + WATCH_WINDOW_DAYS if last in calendar else None
+        row["leave_watch_date"] = calendar[i] if i is not None and i < len(calendar) else None
+    return rows
+
+
 def cards(conn: sqlalchemy.Connection, day: datetime.date) -> list[dict]:
     """卡片牆：這一天每檔上市公司一列（不放權證、ETF）。"""
-    return _records(conn, f"SELECT {CARD_COLUMNS} FROM app_card WHERE trade_date = :day AND is_company", day=day)
+    sql = f"SELECT {CARD_COLUMNS}, {LAST_LISTED_COLUMN} FROM app_card WHERE trade_date = :day AND is_company"
+    return add_leave_watch_dates(conn, day, _records(conn, sql, day=day))
 
 
 def card(conn: sqlalchemy.Connection, stock_id: str, day: datetime.date) -> dict | None:
     """個股卡片上半部；這一天沒有這檔（或不是上市公司，例如權證）為 None。"""
-    sql = f"SELECT {CARD_COLUMNS} FROM app_card WHERE stock_id = :stock_id AND trade_date = :day AND is_company"
-    rows = _records(conn, sql, stock_id=stock_id, day=day)
+    sql = f"SELECT {CARD_COLUMNS}, {LAST_LISTED_COLUMN} FROM app_card WHERE stock_id = :stock_id AND trade_date = :day AND is_company"
+    rows = add_leave_watch_dates(conn, day, _records(conn, sql, stock_id=stock_id, day=day))
     return rows[0] if rows else None
 
 
@@ -181,7 +202,7 @@ def next_trading_days(conn: sqlalchemy.Connection, day: datetime.date, count: in
     sql = """
         WITH known AS (SELECT MAX(trade_date) AS last_day FROM app_trading_day)
         SELECT g.d::date
-        FROM generate_series(CAST(:day AS date) + 1, CAST(:day AS date) + 40, INTERVAL '1 day') AS g(d), known k
+        FROM generate_series(CAST(:day AS date) + 1, CAST(:day AS date) + :span, INTERVAL '1 day') AS g(d), known k
         WHERE CASE WHEN g.d::date <= k.last_day
                    THEN g.d::date IN (SELECT trade_date FROM app_trading_day)
                    ELSE EXTRACT(ISODOW FROM g.d) < 6 AND g.d::date NOT IN (SELECT holiday_date FROM app_holiday)
@@ -189,7 +210,7 @@ def next_trading_days(conn: sqlalchemy.Connection, day: datetime.date, count: in
         ORDER BY 1
         LIMIT :count
     """
-    return _dates(conn, sql, day=day, count=count)
+    return _dates(conn, sql, day=day, count=count, span=count * 2 + 20)   # 往後找的日曆天數：夠涵蓋 count 個交易日加上連假
 
 
 def first_full_history_day(conn: sqlalchemy.Connection) -> datetime.date | None:

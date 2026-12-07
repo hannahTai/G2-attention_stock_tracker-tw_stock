@@ -14,12 +14,18 @@ html:has(body.home), body.home { height: 100%; overflow: hidden; }
   padding: 18px 20px 16px; background: color-mix(in srgb, var(--bg) 86%, transparent); border: 1px solid var(--line); }
 .title h1 { margin: 6px 0; font-size: clamp(28px, 4.2vw, 48px); font-weight: 900; line-height: 1.15; text-wrap: balance; }
 .title p { color: var(--muted); }
-.targets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+/* 到卡片牆的分頁按鈕：兩行（上面處置的四個狀態，下面其他和全部），照字的長短自然排；細框、前面一個分頁顏色的點 */
+.targets { display: grid; gap: 6px; margin-top: 12px; }
+.targets-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.targets a { white-space: nowrap; }
+.targets a[aria-pressed="true"] { color: var(--ink); border-color: var(--c); background: color-mix(in srgb, var(--c) 18%, transparent); }   /* 選了的區（預設全選） */
+.targets a[aria-pressed="false"] { color: var(--faint); } .targets a[aria-pressed="false"] i { opacity: .35; }   /* 關掉的區：字和點都淡 */
 .targets button, .targets a { font: 500 12px/1 var(--f-mono); letter-spacing: .06em; color: var(--ink); background: transparent; cursor: pointer; text-decoration: none;
   border: 1px solid var(--line);  padding: 7px 9px; }
 .targets button:hover, .targets button[aria-pressed="true"] { border-color: var(--c); color: var(--c); }
 .targets a i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--c); margin-right: 7px; vertical-align: 1px; }
-.targets a.all { color: var(--muted); }
+.targets a.zero { opacity: .5; }
+.targets .count { color: var(--faint); margin-left: 2px; }   /* 數字和卡片牆分頁一樣：淡一點 */
 .targets a:hover { color: var(--ink); border-color: var(--hud); }
 
 #tbox { position: fixed; left: 0; top: 0; pointer-events: none; z-index: 3; --c: var(--hud); border: 1px solid color-mix(in srgb, var(--c) 70%, transparent); will-change: transform; }

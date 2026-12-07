@@ -6,7 +6,7 @@
    2. 顏色只用來表示狀態，而且每種顏色只有一個意思：
         琥珀 amber  ＝ 聽牌（再被列一次就處置）
         橘 orange   ＝ 即將處置（已達標、處置還沒開始）
-        紅 seal     ＝ 處置中
+        玫瑰 seal   ＝ 處置中（和股價漲的紅分開）
         紫 violet   ＝ 明日出關（處置最後一天）
         綠 ok       ＝ 當天出關、恢復交易
         藍 accent   ＝ 連結、會累計的款次、注意股標籤
@@ -26,11 +26,13 @@
   --bg: #0b1016; --surface: #101821; --sunk: #16202b; --line: #1d2836; --grid: #18222e;
   --ink: #e6ebf2; --muted: #c6cdd8; --faint: #a3adbc; --hud: #dfe7f1;
   --accent: #7fa8e6; --accent-soft: #1c2a40;
-  --seal: #ff8a80; --seal-soft: #3a1d1c;
-  --amber: #f2b356; --amber-soft: #3a2b14;
+  /* 四個處置狀態色是一組：OKLCH 同亮度、同彩度，只換色相（玫瑰 0°、紫 300°、橘 50°、金 85°），哪一個都不搶；參考 Tufte《Envisioning Information》少用色、用柔和的色 */
+  --seal: #f89fbb; --seal-soft: #361e26;   /* 處置中：玫瑰，和漲的紅（--up）分得開 */
+  --amber: #deb866; --amber-soft: #2f250e;   /* 聽牌：金 */
   --ok: #6fcf9b; --ok-soft: #163327;
-  --violet: #c3a6f0; --violet-soft: #2a2140;
-  --orange: #f2965e; --orange-soft: #3a2316;   /* 即將處置：介於聽牌（琥珀）和處置中（紅）之間 */
+  --violet: #c8aefa; --violet-soft: #292237;
+  --orange: #f7a97c; --orange-soft: #362014;   /* 即將處置：介於聽牌（金）和處置中（玫瑰）之間 */
+  --two: #b5c87d; --today: #74cde2; --cool: #aebedf;   /* 差 2 次（黃綠）、當日被列（青）、冷卻中（灰藍）：同一組的冷色，越不急越冷 */
   --cell-on: #7fa8e6; --cell-reset: #3d5679;
   --up: #ff6f66; --down: #4fd18b;                  /* 漲跌：台股習慣漲紅▲、跌綠▼（每一頁的 .chg 都用這兩個） */
   --bar-dim: #3b506d; --bar-below: #3a4656;          /* 統計頁長條：次要、低於門檻 */
@@ -47,11 +49,12 @@
   --bg: #f4f6f9; --surface: #ffffff; --sunk: #eceff4; --line: #d3dae3; --grid: #e4e9ef;
   --ink: #121a24; --muted: #3a4555; --faint: #566170; --hud: #1d2836;
   --accent: #2c5aa8; --accent-soft: #e2ebf8;
-  --seal: #bf3328; --seal-soft: #fbe4e1;
-  --amber: #925c00; --amber-soft: #fbefd9;
+  --seal: #a24466; --seal-soft: #ffe7ed;
+  --amber: #8b6100; --amber-soft: #f8edd8;
   --ok: #1d7445; --ok-soft: #dff2e7;
-  --violet: #6a44b5; --violet-soft: #eee7fa;
-  --orange: #ad4d16; --orange-soft: #fbe8dc;
+  --violet: #7555a8; --violet-soft: #f1eaff;
+  --orange: #a24e10; --orange-soft: #ffe9dd;
+  --two: #617209; --today: #007890; --cool: #556892;
   --cell-on: #2c5aa8; --cell-reset: #a8bbd8;
   --up: #c62a22; --down: #18794a;
   --bar-dim: #9fb3cf; --bar-below: #c3ccd7;
@@ -114,7 +117,7 @@ a:focus-visible, summary:focus-visible, .theme-btn:focus-visible { outline: 2px 
 @media (max-width: 720px) { .asof .upd { display: none; } }
 .topbar-right { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-left: auto; }
 /* 搜尋框：和交易日選單同高、同樣的框；按 Enter 送出（沒有按鈕，網頁沒有 JavaScript 也能用） */
-.search input { font: inherit; font-size: 13px; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 2px; padding: 4px 10px; width: 230px; }
+.search input { font: inherit; font-size: 13px; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 2px; padding: 4px 10px; width: 180px; }
 .search input::placeholder { color: var(--faint); }
 .search input:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
 .search-note { font-size: 13px; color: var(--muted); margin: 0 0 12px; }
@@ -205,12 +208,14 @@ details pre { white-space: pre; overflow: auto; font-family: var(--f-mono); font
 .tabs { display: flex; flex-wrap: wrap; gap: 0 4px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
 .tabs a { flex: 0 0 auto; text-decoration: none; color: var(--muted); padding: 10px 12px; margin-bottom: -1px; border-bottom: 2px solid transparent; font-weight: 500; display: flex; gap: 6px; align-items: center; white-space: nowrap; }
 .tabs a:hover { color: var(--ink); }
-.tabs a::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--line); }   /* 「其他」用這個灰點 */
+.tabs a::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--line); }
 .tabs a.tab-all::before { display: none; }
 .tabs a.tab-soon::before { background: var(--orange); }
 .tabs a.tab-punish::before { background: var(--seal); }
 .tabs a.tab-one::before { background: var(--amber); }
 .tabs a.tab-leave_tomorrow::before { background: var(--violet); }
+/* 分頁的顏色照急迫程度由暖到冷：玫瑰、紫、橘、金（處置的四個狀態）→ 黃綠、青、灰藍（差 2 次、當日被列、冷卻中） */
+.tabs a.tab-two::before { background: var(--two); } .tabs a.tab-today::before { background: var(--today); } .tabs a.tab-cooling::before { background: var(--cool); }
 .tabs a .count { font-family: var(--f-mono); font-size: 13px; color: var(--faint); }
 .tabs a.zero, .tabs a.zero .count { color: var(--faint); }
 .tabs a.zero::before { opacity: .4; }
@@ -593,7 +598,8 @@ details pre { white-space: pre; overflow: auto; font-family: var(--f-mono); font
 .g-head h2 { margin: 0; font-size: 18px; font-weight: 900; color: var(--g, var(--ink)); }
 .g-head h2 .n { font-size: 15px; font-weight: 600; color: var(--muted); margin-left: 8px; }
 .g-head p { color: var(--muted); font-size: 14px; }
-.g-one { --g: var(--amber); } .g-soon { --g: var(--orange); } .g-punish { --g: var(--seal); } .g-leave_tomorrow { --g: var(--violet); } .g-rest { --g: var(--muted); }
+.g-one { --g: var(--amber); } .g-soon { --g: var(--orange); } .g-punish { --g: var(--seal); } .g-leave_tomorrow { --g: var(--violet); }
+.g-two { --g: var(--two); } .g-today { --g: var(--today); } .g-cooling { --g: var(--cool); }
 .rows { list-style: none; }
 .row { position: relative; display: grid; grid-template-columns: minmax(170px, 1.2fr) minmax(120px, .8fr) minmax(260px, 2.4fr) 150px; gap: 16px; align-items: center;
   padding: 12px 10px; border-bottom: 1px solid var(--line); }

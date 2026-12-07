@@ -18,3 +18,16 @@
 {% if day %}<span class="asof">資料截至 <span class="mono">{{ roc(day) }}</span> 收盤<span class="upd">，每個交易日收盤後更新</span></span>{% endif %}
 <button type="button" class="theme-btn" role="switch" aria-checked="false" aria-label="淺色模式" title="切換深色／淺色"><span class="seg-thumb" aria-hidden="true"></span><span class="seg-opt seg-dark" aria-hidden="true">☾<span class="seg-txt"> 深色</span></span><span class="seg-opt seg-light" aria-hidden="true">☀<span class="seg-txt"> 淺色</span></span></button>
 {%- endmacro %}
+
+{# 交易日選單（卡片牆、統計頁、首頁共用）：一直顯示，也是看資料是哪一天的地方。
+   query(date=…) 回傳換了日期的網址參數（各頁自己的：卡片牆帶著分頁和篩選、統計頁帶著期間） #}
+{% macro datepick(day, dates, query) -%}
+<details class="datepick">
+  <summary>交易日 <span class="mono">{{ roc(day) }}</span></summary>
+  <nav class="datepick-list" aria-label="交易日">
+    {% for d in dates %}
+    <a href="?{{ query(date=ymd(d)) }}" {% if d == day %}aria-current="date"{% endif %}><span class="mono">{{ roc(d) }}</span></a>
+    {% endfor %}
+  </nav>
+</details>
+{%- endmacro %}
