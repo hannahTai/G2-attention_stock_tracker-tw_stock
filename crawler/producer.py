@@ -1,20 +1,14 @@
 """producer 層（抓取）：決定這一輪要抓哪些資料。API → raw。
 
-    uv run python -m crawler.producer daily --part twse      # 抓今天的證交所（daily ＝ 只有今天的 backfill）
-    uv run python -m crawler.producer daily --part news      # 抓今天的重大訊息、新聞（先跑 transform --part twse）
-    uv run python -m crawler.producer backfill --start 20261001 --part twse  # 回補到今天（可加 --end）
-    uv run python -m crawler.producer backfill --start 20261001 --part twse --refetch  # 已經抓完整的也重抓
-
-任務清單的每一項是 (任務函式, 參數 dict)，例如 (task.crawl_notice, {"date_yyyymmdd": "20261113"})，
-交給 common/runner.py 執行（每個任務間隔一下、暫時性的失敗重試）。
-分兩部分，main.py 的兩條線各跑一部分（--part，一定要給：新聞的部分要讀證交所整理好的注意股，中間要先跑 transform）：
-- --part twse（股價線）：證交所，分好幾步依序做（見 build_twse_steps）
-- --part news（新聞線）：查哪些公司讀 stage_watched_stock（股價線整理好的注意股），兩條鏈同時進行：
+任務清單的每一項是 (任務函式, 參數 dict)，例如 (task.crawl_notice, {"date_yyyymmdd": "20261113"})；
+每個 build_xxx 是資料線的一步（pipeline/steps.py），由 Airflow 的 DAG 決定順序（dags/）：
+- 股價線：證交所，分四步依序做（build_calendar_jobs → build_stock_price_jobs → build_punish_jobs → build_notice_jobs）
+- 新聞線：查哪些公司讀 stage_watched_stock（股價線整理好的注意股），兩條平行：
   - 觀測站：重大訊息清單 → 公告全文（有了清單，才知道要查哪幾則公告的全文）
   - 新聞：FinMind 新聞清單（同一批公司）→ 打開每則新聞的網頁
-  兩條鏈打的是不同的網站、不同的佇列，不會互相影響；同一條鏈裡上一批做完才送下一批。
+  兩條打的是不同的網站、不同的佇列，不會互相影響。
 
-已經抓完整的不再抓（加 --refetch 就全部重抓）。「完整」＝在那份資料不會再變之後抓的，見 is_complete()。
+已經抓完整的不再抓（refetch＝True 就全部重抓）。「完整」＝在那份資料不會再變之後抓的，見 is_complete()。
 還不完整的重大訊息清單、新聞清單，REFETCH_GAP（30 分鐘）內剛抓過的也先不抓（重跑、手動多跑幾次不會一直打觀測站、FinMind）。
 注意累計名單、上市公司清單只有當下一份，每次都抓。
 """
@@ -22,10 +16,8 @@ import datetime
 import functools
 import urllib.parse
 
-from common import cli, date_utils, repository, runner
-from common.config import (
-    NEWS_LOOKBACK_DAYS, SLEEP_SECONDS, SLEEP_SECONDS_FINMIND, SLEEP_SECONDS_MOPS, SLEEP_SECONDS_NEWS_DETAIL,
-)
+from common import date_utils, repository
+from common.config import NEWS_LOOKBACK_DAYS
 from common.date_utils import (
     dates_between, days_before, holiday_years, months_between, parse_yyyymmdd, prev_month, to_yyyymmdd, today_yyyymmdd,
 )
@@ -51,30 +43,50 @@ def is_complete(fetched_times: dict, key: str, ready_at: datetime.datetime) -> b
 
 
 # ---------- 第一批：證交所 ----------
-def build_twse_steps(start: str, end: str, refetch: bool = False) -> list[list[tuple]]:
-    """證交所的任務分好幾步，一步做完才做下一步（後面的要用前面抓到的判斷那天是不是交易日，見 task.day_status）：
-    1. 開休市日期（日曆）、市場成交（事後確認臨時休市）
-    2. 收盤行情（有個股資料＝交易日）
-    3. 處置股（注意股和處置股一起公布，注意股要看處置股公布了沒）
-    4. 注意股、注意累計名單、上市公司清單
-    同一步裡就算有任務重試、順序被打亂也沒關係。refetch＝True 就不跳過已經完整的。"""
-    days = dates_between(start, end)
-    months = months_between(start, end)
-    fetched = {s: {} if refetch else repository.raw_fetched_times(s)
-               for s in ("notice", "punish", "stock_price", "market_daily", "holiday", "company")}
+def fetched_times(source: str, refetch: bool) -> dict:
+    """這個來源每個 raw_key 抓到的時間；refetch＝True 就當成都沒抓過（全部重抓）。"""
+    return {} if refetch else repository.raw_fetched_times(source)
 
-    # 開休市日期一年一份（11 月起也抓下一年），抓過就不再抓；颱風假不在這份裡，是從市場成交看出來的
-    calendar = [(task.crawl_holiday, {"year": y}) for y in holiday_years(start, end) if str(y) not in fetched["holiday"]]
-    calendar += [(task.crawl_market_daily, {"month_yyyymm": m}) for m in months
-                 if not is_complete(fetched["market_daily"], m, client.month_ready_at(m))]
-    prices = [(task.crawl_stock_price, {"date_yyyymmdd": d}) for d in days if d not in fetched["stock_price"]]
-    punishes = [(task.crawl_punish, {"date_yyyymmdd": d}) for d in days if d not in fetched["punish"]]
-    rest = [(task.crawl_notice, {"date_yyyymmdd": d}) for d in days if d not in fetched["notice"]]
-    if end == today_yyyymmdd():
-        rest += [(task.crawl_punish_watchlist, {"date_yyyymmdd": end})]   # 只有最新一天，回補時抓不到舊的
-    if today_yyyymmdd() not in fetched["company"]:   # 查重大訊息前要先有公司清單；一天一份快照，同一天的下一輪不用再抓
-        rest += [(task.crawl_company, {})]
-    return [calendar, prices, punishes, rest]
+
+# 證交所的任務分好幾步，一步做完才做下一步（後面的要用前面抓到的判斷那天是不是交易日，見 task.day_status）。
+# 每一步是資料線的一步（pipeline/steps.py）；同一步裡就算有任務重試、順序被打亂也沒關係。refetch＝True 就不跳過已經完整的。
+def build_calendar_jobs(start: str, end: str, refetch: bool = False) -> list[tuple]:
+    """1. 開休市日期（一年一份，11 月起也抓下一年，抓過就不再抓）、市場成交（事後確認臨時休市：颱風假不在開休市日期裡）。"""
+    holidays, markets = fetched_times("holiday", refetch), fetched_times("market_daily", refetch)
+    jobs = [(task.crawl_holiday, {"year": y}) for y in holiday_years(start, end) if str(y) not in holidays]
+    jobs += [(task.crawl_market_daily, {"month_yyyymm": m}) for m in months_between(start, end)
+             if not is_complete(markets, m, client.month_ready_at(m))]
+    return jobs
+
+
+def build_stock_price_jobs(start: str, end: str, refetch: bool = False) -> list[tuple]:
+    """2. 收盤行情（有個股資料＝交易日）。"""
+    fetched = fetched_times("stock_price", refetch)
+    return [(task.crawl_stock_price, {"date_yyyymmdd": d}) for d in dates_between(start, end) if d not in fetched]
+
+
+def build_punish_jobs(start: str, end: str, refetch: bool = False) -> list[tuple]:
+    """3. 處置股（注意股和處置股一起公布，注意股要看處置股公布了沒）。"""
+    fetched = fetched_times("punish", refetch)
+    return [(task.crawl_punish, {"date_yyyymmdd": d}) for d in dates_between(start, end) if d not in fetched]
+
+
+def build_notice_jobs(start: str, end: str, refetch: bool = False, daily: bool = False) -> list[tuple]:
+    """4. 注意股、注意累計名單、上市公司清單。
+    注意累計名單只有最新一份（回補抓不到舊的）：end 是今天，或每天的股價線（daily；重試跑過午夜時，最新的還是那天那份）才抓。"""
+    fetched = fetched_times("notice", refetch)
+    jobs = [(task.crawl_notice, {"date_yyyymmdd": d}) for d in dates_between(start, end) if d not in fetched]
+    if daily or end == today_yyyymmdd():
+        jobs += [(task.crawl_punish_watchlist, {"date_yyyymmdd": end})]
+    if today_yyyymmdd() not in fetched_times("company", refetch):   # 查重大訊息前要先有公司清單；一天一份快照，同一天的下一輪不用再抓
+        jobs += [(task.crawl_company, {})]
+    return jobs
+
+
+def build_twse_steps(start: str, end: str, refetch: bool = False) -> list[list[tuple]]:
+    """證交所的四步，照順序（測試、手動檢查用）。"""
+    return [build(start, end, refetch) for build in (build_calendar_jobs, build_stock_price_jobs, build_punish_jobs,
+                                                       build_notice_jobs)]
 
 
 def build_twse_jobs(start: str, end: str, refetch: bool = False) -> list[tuple]:
@@ -215,35 +227,3 @@ def spread_by_site(links: list[str]) -> list[str]:
     for i in range(max((len(q) for q in queues), default=0)):
         spread += [q[i] for q in queues if i < len(q)]
     return spread
-
-
-# ---------- 執行 ----------
-def main() -> None:
-    args = cli.parse_args()   # daily：今天；backfill：--start～--end，--refetch 全部重抓
-    if args.part is None:
-        # 新聞的部分要讀證交所整理好的注意股（stage_watched_stock），中間要先跑 transform：分開跑，不能一次做完
-        raise SystemExit("crawler 要給 --part，例如 python -m crawler.producer daily --part twse"
-                         "（--part news 之前要先跑 transform --part twse）；兩條線一起跑用 main.py")
-    repository.ensure_tables()   # 全新的資料庫才建表；建表、更新 VIEW 在 main.py 開始時做（schema/*.sql 改過才做）
-
-    span = (args.start, args.end, args.refetch)
-    # queue：開 Celery 時，每個來源各自一個佇列、一個 worker（見 common/worker.py）
-    # --part twse（股價線）：證交所，分好幾步依序做（見 build_twse_steps）
-    # --part news（新聞線）：觀測站、新聞兩條鏈同時進行，各自上一批做完才送下一批；查哪些公司讀 stage_watched_stock
-    failed = []
-    if args.part == "twse":
-        for step in build_twse_steps(*span):
-            if step:
-                failed += runner.run_jobs(step, sleep=SLEEP_SECONDS, queue="crawl_twse")
-    else:
-        failed += runner.run_chains([
-            [(lambda: build_mops_jobs(*span), SLEEP_SECONDS_MOPS, "crawl_mops"),
-             (lambda: build_detail_jobs(*span), SLEEP_SECONDS_MOPS, "crawl_mops")],
-            [(lambda: build_stock_news_jobs(*span), SLEEP_SECONDS_FINMIND, "crawl_finmind"),
-             (lambda: build_news_detail_jobs(*span), SLEEP_SECONDS_NEWS_DETAIL, "crawl_news")],
-        ])
-    runner.finish(failed)
-
-
-if __name__ == "__main__":
-    main()

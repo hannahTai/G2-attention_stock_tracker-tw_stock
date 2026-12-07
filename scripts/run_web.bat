@@ -3,7 +3,7 @@ rem Website = two programs (same pattern as the course):
 rem   1. Data API  (FastAPI + uvicorn)  http://localhost:8001/docs   reads the app_* tables and views
 rem   2. Web page  (FastAPI + Jinja2)   http://localhost:8502        only calls the API, never the database
 rem The API opens in its own window. To stop: close both windows (or Ctrl+C in each).
-rem Run main.py at least once first (tables, views, one day of results).
+rem First run: docker compose up creates the tables and views (setup); then run the stock line once (Airflow tw_stock_stock_line) for one day of results.
 rem (Comments are in English on purpose: cmd may misread UTF-8 Chinese in .bat files.)
 
 rem Go to the project root (this file lives in scripts\)

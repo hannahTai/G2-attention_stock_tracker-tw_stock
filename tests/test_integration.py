@@ -629,7 +629,7 @@ def test_card_summary_reads_only_stage_and_ai(db):
 
 
 def test_create_tables_records_the_schema_hash(db):
-    """create_tables 把 schema/*.sql 的雜湊值記在資料庫（main.py 比對，改過才再建）。"""
+    """create_tables 把 schema/*.sql 的雜湊值記在資料庫（每一步開始時比對，改過要先建）。"""
     with db.connect() as conn:
         applied = conn.execute(sqlalchemy.text(
             "SELECT obj_description(to_regnamespace(:s), 'pg_namespace')"), {"s": repository.SCHEMA}).scalar()
@@ -637,7 +637,7 @@ def test_create_tables_records_the_schema_hash(db):
 
 
 def test_create_tables_can_run_at_the_same_time(db):
-    """create_tables 同時跑（例如 docker compose 的 setup 和 main.py 一起開始，都會 DROP、CREATE VIEW）：不會出錯。"""
+    """create_tables 同時跑（例如 docker compose 的 setup 跑了兩次、同時開始，都會 DROP、CREATE VIEW）：不會出錯。"""
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         for future in [pool.submit(repository.create_tables, TEST_DATABASE) for _ in range(4)]:
             future.result()   # 出錯會在這裡丟出來

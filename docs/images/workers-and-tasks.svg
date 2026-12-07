@@ -48,9 +48,9 @@ text { font-family: 'Microsoft JhengHei','Noto Sans TC','PingFang TC',sans-serif
 <text x="16" y="609.5" class="wc">一次 1 個，照順序一個接一個</text>
 <line x1="0" y1="616" x2="2100" y2="616" stroke="#e2e8f0"/>
 <rect x="205" y="12" width="755" height="30" rx="4" fill="#1e3a8a"/>
-<text x="582.5" y="32.0" class="hb">股價線：python main.py（週一～五 18:00～22:00）</text>
+<text x="582.5" y="32.0" class="hb">股價線：Airflow tw_stock_stock_line（週一～五 18:00）</text>
 <rect x="970" y="12" width="1120" height="30" rx="4" fill="#6b21a8"/>
-<text x="1530.0" y="32.0" class="hb">新聞線：python main.py news（每天 08:00 起每 3 小時）</text>
+<text x="1530.0" y="32.0" class="hb">新聞線：Airflow tw_stock_news_line（每天 08:00 起每 3 小時）</text>
 <rect x="205" y="48" width="500" height="26" rx="4" fill="#fff" stroke="#1e40af" stroke-width="1.5"/>
 <text x="455.0" y="66.0" class="hs" fill="#1e40af">crawler：證交所 → raw_*</text>
 <rect x="715" y="48" width="117" height="26" rx="4" fill="#fff" stroke="#166534" stroke-width="1.5"/>

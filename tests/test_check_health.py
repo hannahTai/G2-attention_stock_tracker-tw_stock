@@ -1,4 +1,4 @@
-"""scripts/check_health.py：每天的檢查。檔案放在 tmp_path，不碰真的 data/、資料庫、網站。"""
+"""scripts/check_health.py：每天的檢查。備份檔放在 tmp_path，不碰真的資料庫、網站。"""
 import datetime
 import importlib.util
 import os
@@ -25,70 +25,36 @@ def touch(path, when: datetime.datetime, text: str = ""):
     return path
 
 
-def hold(f):
-    """測試用：像 main.py 一樣鎖住檔案。"""
-    f.seek(0)
-    if os.name == "nt":
-        import msvcrt
-        msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
-    else:
-        import fcntl
-        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+def test_stock_line_needs_todays_results_on_trading_days_after_the_last_retry():
+    check = NIGHT.replace(hour=23, minute=0)   # tw_stock_health_check 的時間
+    assert "股價線今天（11/24）沒有結果" in check_health.stock_line_problem(check, True, lambda day: False)
+    assert check_health.stock_line_problem(check, False, lambda day: False) is None                    # 休市日
+    assert check_health.stock_line_problem(NIGHT.replace(hour=20), True, lambda day: False) is None     # 還在等證交所公布
+    assert check_health.stock_line_problem(check, True, lambda day: day == NIGHT.date()) is None        # 有今天的結果
+    saturday = datetime.datetime(2026, 11, 21, 23, 0)                                                   # 週六補行交易日也要有
+    assert "沒有結果" in check_health.stock_line_problem(saturday, True, lambda day: False)
 
 
-def release(f):
-    f.seek(0)
-    if os.name == "nt":
-        import msvcrt
-        msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
-    else:
-        import fcntl
-        fcntl.flock(f, fcntl.LOCK_UN)
-
-
-def test_stock_line_needs_todays_mark_on_trading_days_after_the_last_run(tmp_path):
-    # locks=()：不看真的鎖檔（真的資料線正在跑時會鎖著，測試結果就跟著現在有沒有在跑變）
-    assert "股價線今天（11/24）沒有成功" in check_health.stock_line_problem(NIGHT, True, tmp_path, ())
-    assert check_health.stock_line_problem(NIGHT, False, tmp_path, ()) is None                        # 休市日
-    assert check_health.stock_line_problem(NIGHT.replace(hour=20), True, tmp_path, ()) is None         # 22:00 那次還沒跑
-    lock = tmp_path / "pipeline.lock"
-    assert "沒有成功" in check_health.stock_line_problem(NIGHT, True, tmp_path, (lock,))            # 沒有鎖檔
-    with open(lock, "a+") as holder:   # 22:00 那次還在跑（鎖著；就算 log 很久沒寫，例如在等鎖）
-        hold(holder)
-        assert check_health.stock_line_problem(NIGHT, True, tmp_path, (lock,)) is None
-        release(holder)
-    assert "沒有成功" in check_health.stock_line_problem(NIGHT, True, tmp_path, (lock,))            # 跑完（或被關掉）、放掉鎖
-    touch(tmp_path / "20261124", NIGHT)
-    assert check_health.stock_line_problem(NIGHT, True, tmp_path, (lock,)) is None
-
-
-def test_previous_trading_day_needs_its_mark_too(tmp_path):
-    """上一個交易日沒有記號也要報（那天 22:30 還在跑、之後才失敗的）；週末、休市日跳過。"""
+def test_previous_trading_day_needs_its_results_too():
+    """上一個交易日沒有結果也要報（那天 22:30 還沒好、之後才失敗的）；週末、休市日跳過。"""
     monday = datetime.date(2026, 11, 23)
-    assert check_health.previous_stock_day(datetime.date(2026, 11, 24), lambda day: True) == monday
-    assert check_health.previous_stock_day(monday, lambda day: True) == datetime.date(2026, 11, 20)     # 跳過週末
-    assert check_health.previous_stock_day(monday, lambda day: day != datetime.date(2026, 11, 20)) == datetime.date(2026, 11, 19)
-    assert "股價線 11/23 沒有成功" in check_health.previous_day_problem(monday, tmp_path, lambda day: False)
-    assert check_health.previous_day_problem(monday, tmp_path, lambda day: True) is None   # 回補過（規則引擎有那天的結果）
-    touch(tmp_path / "20261123", NIGHT)
-    assert check_health.previous_day_problem(monday, tmp_path, lambda day: False) is None
-    assert check_health.previous_day_problem(None, tmp_path) is None
+    weekdays = lambda day: day.weekday() < 5   # noqa: E731
+    assert check_health.previous_stock_day(datetime.date(2026, 11, 24), weekdays) == monday
+    assert check_health.previous_stock_day(monday, weekdays) == datetime.date(2026, 11, 20)              # 跳過週末
+    not_friday = lambda day: weekdays(day) and day != datetime.date(2026, 11, 20)   # noqa: E731
+    assert check_health.previous_stock_day(monday, not_friday) == datetime.date(2026, 11, 19)
+    makeup = datetime.date(2026, 11, 21)                                                                  # 週六補行交易
+    assert check_health.previous_stock_day(monday, lambda day: weekdays(day) or day == makeup) == makeup
+    assert "股價線 11/23 沒有結果" in check_health.previous_day_problem(monday, lambda day: False)
+    assert check_health.previous_day_problem(monday, lambda day: True) is None   # 有那天的結果（包含回補補好的）
+    assert check_health.previous_day_problem(None) is None
 
 
-def test_news_line_last_run_must_succeed_and_be_recent(tmp_path):
-    assert "找不到新聞線的 log" in check_health.news_line_problem(NIGHT, tmp_path)
-    log = tmp_path / "news-2026-11-24.log"
-    touch(log, NIGHT - datetime.timedelta(minutes=10), "exit code 1 \n...\nexit code 0 \n")
-    assert check_health.news_line_problem(NIGHT, tmp_path) is None                                 # 看最後一次
-    touch(log, NIGHT - datetime.timedelta(minutes=10), "exit code 0 \n...\nexit code 1 \n")
-    assert "最近一次新聞線失敗（exit code 1）" in check_health.news_line_problem(NIGHT, tmp_path)
-    touch(log, datetime.datetime(2026, 11, 24, 17, 25), "exit code 0 \n")   # 20:00 那次沒跑
-    assert "新聞線 11/24 20:00 那次沒跑" in check_health.news_line_problem(NIGHT, tmp_path)
-    touch(log, datetime.datetime(2026, 11, 24, 23, 20), "exit code 0 \n")   # 隔天早上 07:30 才檢查：23:00 那次有跑就沒事
-    assert check_health.news_line_problem(datetime.datetime(2026, 11, 25, 7, 30), tmp_path) is None
-    touch(log, datetime.datetime(2026, 11, 24, 17, 25), "exit code 0 \n")
-    touch(tmp_path / "news-2026-11-23.log", NIGHT, "exit code 1 \n")                               # 舊的檔案不算
-    assert "沒跑" in check_health.news_line_problem(NIGHT, tmp_path)
+def test_news_line_must_have_fetched_news_lists_recently():
+    check = NIGHT.replace(hour=23, minute=0)
+    assert check_health.news_line_problem(check, datetime.datetime(2026, 11, 24, 20, 3)) is None       # 20:00 那輪抓了
+    assert "超過 4 小時" in check_health.news_line_problem(check, datetime.datetime(2026, 11, 24, 17, 5))   # 20:00 那輪沒抓到
+    assert check_health.news_line_problem(NIGHT.replace(hour=7), datetime.datetime(2026, 11, 23, 23, 5)) is None   # 早上第一輪以前不看
 
 
 def test_backup_must_be_recent(tmp_path):

@@ -3,7 +3,7 @@
 # 把 Windows 上的程式碼直接掛進容器（.:/app），改了存檔就生效，不用每次 --build：
 #   api（FastAPI）    存檔自動重啟（uvicorn --reload）
 #   web（網頁）       存檔自動重啟（uvicorn --reload），重新整理網頁就看得到
-#   Celery worker、producer、setup  用掛進來的最新程式碼；改了任務的程式要 wsl docker compose restart celery-crawl-twse celery-crawl-mops celery-crawl-finmind celery-crawl-news celery-transform celery-analyze celery-ai
+#   Celery worker、Airflow、setup  用掛進來的最新程式碼（DAG 改了 Airflow 自己會重讀）；改了任務的程式要 wsl docker compose restart celery-crawl-twse celery-crawl-mops celery-crawl-finmind celery-crawl-news celery-transform celery-analyze celery-ai
 #                                  （worker 沒有自動重載：跑到一半的任務重載會被中斷）
 #
 # 為什麼要「輪詢」（polling）：檔案是在 Windows 改的（D:\ 掛到 WSL 的 /mnt/d），Linux 收不到「檔案變了」的通知，
@@ -72,6 +72,18 @@ services:
       - ./data/logs:/app/logs
       - ./data/hf:/app/data/hf
 
-  producer:
+  airflow-init:
     volumes:
       - .:/app
+  airflow-scheduler:            # 起臨時容器時把主機上的程式碼掛進去（用最新的 pipeline/、producer，不用重 build）
+    environment:
+      STEP_MOUNT_CODE: "1"
+    volumes:
+      - .:/app
+      - ./data/airflow/logs:/opt/airflow/logs
+      - ./data/airflow/auth:/opt/airflow/auth
+      - /var/run/docker.sock:/var/run/docker.sock
+  airflow-dag-processor:
+    volumes:
+      - .:/app
+      - ./data/airflow/logs:/opt/airflow/logs

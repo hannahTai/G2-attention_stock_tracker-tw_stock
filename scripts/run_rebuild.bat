@@ -29,10 +29,20 @@ if errorlevel 1 (
     echo tests failed, nothing rebuilt >> data\rebuild.log
     exit /b 1
 )
-uv run python -m transform.producer backfill --start %START% %END_ARG% >> data\rebuild.log 2>&1
+uv run python -m pipeline.steps transform_twse --start %START% %END_ARG% >> data\rebuild.log 2>&1
 if errorlevel 1 (
     echo transform failed, analyze skipped >> data\rebuild.log
     exit /b 1
 )
-uv run python -m analyze.producer backfill --start %START% %END_ARG% >> data\rebuild.log 2>&1
+uv run python -m pipeline.steps transform_mops --start %START% %END_ARG% >> data\rebuild.log 2>&1
+if errorlevel 1 (
+    echo transform failed, analyze skipped >> data\rebuild.log
+    exit /b 1
+)
+uv run python -m pipeline.steps transform_stock_news --start %START% %END_ARG% >> data\rebuild.log 2>&1
+if errorlevel 1 (
+    echo transform failed, analyze skipped >> data\rebuild.log
+    exit /b 1
+)
+uv run python -m pipeline.steps analyze --start %START% %END_ARG% >> data\rebuild.log 2>&1
 echo exit code %errorlevel% >> data\rebuild.log

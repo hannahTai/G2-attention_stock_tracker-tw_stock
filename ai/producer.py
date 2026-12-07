@@ -1,13 +1,10 @@
 """producer 層（AI）：決定這一輪要分類哪些公告、摘要哪些新聞、轉哪些向量、寫哪些卡片摘要。
 
-    uv run python -m ai.producer                            # 只處理今天（daily）
-    uv run python -m ai.producer backfill --start 20261101  # 處理一段期間（可加 --end）
-
-只讀 stage 和前面的 AI 結果，不讀規則引擎的結果（app）。main.py 的新聞線在 transform（重大訊息、新聞）之後跑它；
+只讀 stage 和前面的 AI 結果，不讀規則引擎的結果（app）。新聞線在 transform（重大訊息、新聞）之後跑；
 卡片 AI 摘要只寫那天的注意股、處置股、收盤行情都整理好（股價線跑完）、這檔的公告和新聞清單也抓到了的，
-股價線成功的那一輪放完記號會接著跑一次新聞線，當天的卡片在那時候寫；往前多看幾天，沒寫成的之後補。
+股價線跑完會觸發一次新聞線（Airflow 的 Asset），當天的卡片在那時候寫；往前多看幾天，沒寫成的之後補。
 
-任務清單的格式和其他 producer 一樣，交給 common/runner.py：
+每個 build_xxx_jobs 是新聞線的一步（pipeline/steps.py 的 ai_xxx），順序在 Airflow 的 DAG 裡：
 - 公告分類：區間內發言、有全文、這個 prompt 版本還沒分類的公告 → ai_announcement_label（佇列 ai）
 - 新聞摘要：區間內（往前多 NEWS_LOOKBACK_DAYS 天）被關注的股票、有抓到網頁、全文夠長、這一版還沒摘要的新聞 → ai_news_summary（佇列 ai）
 - 新聞 RAG：區間內（往前多 NEWS_LOOKBACK_DAYS 天）每天一個任務，標題＋新聞摘要轉成向量 → ai_news_embedding
@@ -17,13 +14,13 @@
   （stage_watched_stock：往前 30 個交易日被列注意過的上市公司），要的資料都到了才寫，一檔一天一個任務 → ai_card_summary
   （佇列 ai；要在公告分類、新聞 RAG 之後）
 順序：公告分類 → 新聞摘要 → 新聞 RAG → 同一件事 → 卡片 AI 摘要，全部送佇列 ai（celery-ai 一次做一個，見 common/worker.py）。
-沒設 ANTHROPIC_API_KEY 就跳過要呼叫 Claude 的項目（新聞 RAG 的向量照樣轉，只用標題和導言），不算失敗。
+沒設 ANTHROPIC_API_KEY 就跳過要呼叫 Claude 的項目（pipeline/steps.py：那一步什麼都不做、算成功；新聞 RAG 的向量照樣轉，只用標題和導言）。
 失敗只影響 AI 的結果，規則引擎算的還差幾次不受影響。
 新聞（FinMind 清單、新聞網頁的導言）由 crawler、transform 抓和整理；摘要要的全文由 task 當場再抓（見 ai/task.py）。
 """
 from ai import card_summarizer, classifier, summarizer, task
-from common import cli, repository, runner
-from common.config import ANTHROPIC_API_KEY, NEWS_LOOKBACK_DAYS
+from common import repository
+from common.config import NEWS_LOOKBACK_DAYS
 from common.date_utils import dates_between, days_before, parse_yyyymmdd, to_yyyymmdd
 
 
@@ -62,32 +59,3 @@ def build_card_jobs(start: str, end: str) -> list[tuple]:
     rows = repository.list_unsummarized_cards(parse_yyyymmdd(days_before(start, NEWS_LOOKBACK_DAYS)), parse_yyyymmdd(end),
                                               card_summarizer.PROMPT_VERSION)
     return [(task.summarize_card, {"stock_id": stock_id, "date_yyyymmdd": to_yyyymmdd(day)}) for stock_id, day in rows]
-
-
-def run_all(start: str, end: str) -> list[str]:
-    """公告分類 → 新聞摘要 → 新聞 RAG → 同一件事 → 卡片 AI 摘要，回傳失敗的任務。
-
-    全部送 ai 佇列（celery-ai 一次做一個：只載入一份 embedding 模型，卡片 AI 摘要照日期先後寫）。
-    要呼叫 Claude 的項目沒有 API key 就跳過；向量、同一件事不用 key，照樣跑（夾在中間，順序不能換）。
-    """
-    failed = []
-    if ANTHROPIC_API_KEY:
-        failed += runner.run_jobs(build_classify_jobs(start, end), queue="ai")
-        failed += runner.run_jobs(build_summary_jobs(start, end), queue="ai")
-    else:
-        print("沒設 ANTHROPIC_API_KEY，跳過公告分類、新聞摘要、卡片 AI 摘要")
-    failed += runner.run_jobs(build_embed_jobs(start, end), queue="ai")    # 轉標題＋新聞摘要，排在新聞摘要後面
-    failed += runner.run_jobs(build_story_jobs(start, end), queue="ai")    # 用新聞向量，不用 API key
-    if ANTHROPIC_API_KEY:
-        failed += runner.run_jobs(build_card_jobs(start, end), queue="ai")    # 用到公告分類、新聞 RAG 的結果，排最後
-    return failed
-
-
-def main() -> None:
-    args = cli.parse_args()   # daily：今天；backfill：--start～--end
-    repository.ensure_tables()   # 全新的資料庫才建表；建表、更新 VIEW 在 main.py 開始時做（schema/*.sql 改過才做）
-    runner.finish(run_all(args.start, args.end))
-
-
-if __name__ == "__main__":
-    main()

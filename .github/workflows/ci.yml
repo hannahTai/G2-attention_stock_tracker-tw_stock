@@ -59,3 +59,21 @@ jobs:
 
       - name: pytest（全部測試）
         run: uv run pytest -q -rs   # -rs：有跳過的測試寫出原因
+
+  # DAG（dags/）：在只有 Airflow 的環境讀一次（DAG 不 import 專案的程式），檢查每條線的步驟和順序（tests/test_dags.py）
+  dags:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      AIRFLOW_VERSION: "3.4.0"
+      AIRFLOW_HOME: /tmp/airflow
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: 裝 Airflow（照官方 constraints）
+        run: |
+          uv venv /tmp/af --python 3.12
+          uv pip install --python /tmp/af/bin/python "apache-airflow==${AIRFLOW_VERSION}" apache-airflow-providers-standard apache-airflow-providers-docker pytest             --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-${AIRFLOW_VERSION}/constraints-3.12.txt"
+      - name: pytest（DAG）
+        run: /tmp/af/bin/python -m pytest tests/test_dags.py --noconftest -q

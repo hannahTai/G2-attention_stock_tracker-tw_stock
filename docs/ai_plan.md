@@ -220,7 +220,7 @@ ORDER BY 1 DESC, 2;
 ## 還沒做
 
 - **評估**：公告分類人工標 100 則當標準答案，算準確率、每一類的 precision、recall；新聞檢索人工標 20 檔，比較向量挑的前 5 則和「最新 5 則」；卡片 AI 摘要固定 20 檔人工評分（正確、完整、易讀）。
-- **排程**：現在用 Windows 工作排程器跑兩條線（`main.py` 股價線、`main.py news` 新聞線）；之後換 Airflow（兩條線各一個 DAG、失敗通知），每一步裡的大量小任務照樣交給 Celery。
+- **排程**：Airflow（`dags/`），兩條線各一個 DAG，每一步一個 task；每一步裡的大量小任務照樣交給 Celery。失敗通知還沒做（看 Airflow 畫面、每天的檢查）。
 - **雲端**：GCP（Cloud SQL、VM 或 Cloud Run）；API key 用 Secret Manager。
 - **花費上限**：在 Anthropic 後台設每月上限；網站加一頁看每天花費。
 

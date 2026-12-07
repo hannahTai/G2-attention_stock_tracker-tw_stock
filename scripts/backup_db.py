@@ -1,6 +1,6 @@
 """備份整個資料庫（raw、stage、app 三層）：pg_dump → data/backup/<資料庫>_<時間>.sql.gz，只留最近幾份。
 
-    uv run python scripts/backup_db.py              # 備份一次（排程：scripts/run_backup.bat）
+    uv run python scripts/backup_db.py              # 備份一次（排程：Airflow 的 tw_stock_backup）
     uv run python scripts/backup_db.py --keep 30    # 留最近 30 份（預設 14）
 
 還原（會整個蓋掉同名資料庫，先確認）：

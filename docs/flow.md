@@ -23,66 +23,70 @@ app VIEW（把 app_*、ai_* 合起來）→ API → 網頁
 
 | | 股價線 | 新聞線 |
 |---|---|---|
-| 指令 | `python main.py`（daily） | `python main.py news` |
-| 排程 | 週一～五 18:00～22:00 每小時 | 每天 08:00、11:00、14:00、17:00、20:00、23:00，加上股價線跑完那一次 |
-| crawler | 證交所（`--part twse`） | 觀測站、FinMind、新聞網頁（`--part news`） |
+| Airflow DAG | `tw_stock_stock_line` | `tw_stock_news_line` |
+| 排程 | 週一～六 18:00（週六只有補行交易日有資料；證交所還沒公布就每小時重試，到 22:00） | 每天 08:00、11:00、14:00、17:00、20:00、23:00，加上股價線跑完那一次 |
+| crawler | 證交所（日曆 → 收盤行情 → 處置股 → 注意股，依序） | 觀測站、FinMind、新聞網頁（兩條平行） |
 | transform | 注意股、處置股、注意累計名單、收盤行情、市場成交、開休市日期、公司清單 | 重大訊息（清單、全文）、新聞（清單、網頁） |
 | 最後一步 | analyze（還差幾次） | ai（公告分類、新聞摘要、新聞 RAG、同一件事、卡片 AI 摘要） |
-| 跑完 | 放當天的記號（`data/done/`），接著跑一次新聞線；之後同一天的排程直接結束 | 不放記號，每次都跑（已經抓完整的、30 分鐘內剛抓過的跳過） |
-| 鎖 | `data/pipeline.lock` | `data/news.lock` |
+| 跑完 | analyze 成功就更新 Asset `tw_stock://stage/notice`，觸發一次新聞線 | 每次都跑（已經抓完整的、30 分鐘內剛抓過的跳過） |
+| 同一時間只跑一輪 | `max_active_runs=1` | `max_active_runs=1` |
 
 為什麼分兩條：證交所一天公布一次（17:30～17:45），公告、新聞隨時都有，FinMind 又限制速度（6 秒一個）。分開以後還差幾次 18:00 很快就算好，不用等新聞；新聞抓失敗也不影響還差幾次。
 
-兩條線怎麼接起來：新聞線讀 `stage_watched_stock`（往前 30 個交易日被列注意過的上市公司，和卡片牆同一批）決定查哪些公司；當天的名單要等股價線整理好，還沒有（早上、週末）就用之前最近一個交易日的名單。卡片 AI 摘要要用當天的注意股、處置股、收盤行情和公告、新聞，所以只寫這三樣證交所資料都整理好的日子：股價線成功的那一輪（18:00，證交所晚公布就是 19:00、20:00…）放完記號就接著跑一次新聞線，當天新被列注意的股票馬上查公告、新聞，當天的卡片也馬上寫（一檔一天寫一次；新聞線正在跑就等它跑完再跑）。每一檔還要那天的新聞清單、那個月的公告清單在注意股抓到以後又抓過、上個月的公告清單也抓過才寫：17:00 那次跑到一半股價線才跑完，當天新被列注意的股票那一輪沒抓，或抓失敗（例如 FinMind 429），那檔就等下一輪抓到了再寫（寫錯了不會自己更正，不能寫成「沒有公告和新聞」；寫完以後只有出現新公告才重寫）。沒寫成的（股價線很晚才跑完、最後一次新聞線失敗）之後的新聞線會補：卡片摘要往前看 7 天，補還沒寫的。
+兩條線怎麼接起來：新聞線讀 `stage_watched_stock`（往前 30 個交易日被列注意過的上市公司，和卡片牆同一批）決定查哪些公司；當天的名單要等股價線整理好，還沒有（早上、週末）就用之前最近一個交易日的名單。卡片 AI 摘要要用當天的注意股、處置股、收盤行情和公告、新聞，所以只寫這三樣證交所資料都整理好的日子：股價線的 analyze 成功（18:00 起，證交所晚公布就晚一點）就觸發一次新聞線，當天新被列注意的股票馬上查公告、新聞，當天的卡片也馬上寫（一檔一天寫一次；新聞線正在跑就排在它後面）。每一檔還要那天的新聞清單、那個月的公告清單在注意股抓到以後又抓過、上個月的公告清單也抓過才寫：17:00 那次跑到一半股價線才跑完，當天新被列注意的股票那一輪沒抓，或抓失敗（例如 FinMind 429），那檔就等下一輪抓到了再寫（寫錯了不會自己更正，不能寫成「沒有公告和新聞」；寫完以後只有出現新公告才重寫）。沒寫成的（股價線很晚才跑完、最後一次新聞線失敗）之後的新聞線會補：卡片摘要往前看 7 天，補還沒寫的。
 
 ## 每天怎麼跑
 
-期間在 `main.py` 算一次，再傳給每一步（跑過午夜，每一步的「今天」也一樣）。
+Airflow（`dags/`，畫面在 http://localhost:8081）只管排程和順序：什麼時候跑、先做哪一步、失敗了要不要往下、重試。每一步是一個 task，用 DockerOperator 起一個專案 image 的臨時容器（課程的串法三），在容器裡跑 `python -m pipeline.steps <步驟>`：產生一批任務、送進 Celery 的佇列、等做完（數量多的小任務照樣由 Celery worker 做），跑完容器就刪掉。Airflow 不裝專案的套件、不放專案的程式；臨時容器接 `tw_stock_network`，用服務名稱連 db、rabbitmq；連線設定和金鑰在 task 執行時才從 Airflow 的環境變數複製進容器，不會出現在 Airflow 畫面上。每一步的結束代碼：0 成功（沒有要做的、沒設 `ANTHROPIC_API_KEY` 時要呼叫 Claude 的步驟也算）、1 失敗。
 
-**股價線**（18:00～22:00 每小時，一輪不到一分鐘）：證交所 17:30～17:45 公布，18:00 通常就跑得完；萬一還沒公布，那次會失敗、下一個小時再試；全部成功就放當天的記號，接著跑一次新聞線（見下面）。開始時建表、更新 VIEW（`schema/*.sql`）：會鎖住很多表，新聞線同時在寫就可能互相卡住，所以只在 `schema/*.sql` 改過時才做（雜湊值記在資料庫 `tw_stock` schema 的 COMMENT，還原舊備份也會重建；當天已經放記號的股價線直接結束，交給新聞線檢查）；回補兩條線都鎖著，每次都做。
+只有一條規則：抓資料的步驟常常是「大部分成功、少數幾份失敗」，所以抓資料之後的下一步（下一份資料、整理）前一步失敗也照做（Airflow 的 trigger_rule none_skipped：失敗照做，被跳過就跟著跳過；DAG 裡寫 `keep_going=True`）；其他步驟前一步失敗就不做（例如整理失敗就不算還差幾次、不跑 AI）。
 
-新聞線開始時也一樣檢查（週末、股價線已經放記號時更新程式，網站也用得到新的 VIEW）。不管哪條線，要建表時兩條線的鎖一起拿（另一條線不會同時在寫；只拿到一個就放掉再試，不會拿著一個等另一個），做完再拿自己的鎖照常跑。一定要建好才往下跑（網站讀新的欄位才不會出錯）：另一條線正在跑就等它跑完，只有改過 schema 的那次會等。單獨跑某一步的 producer 只檢查 `schema/*.sql` 的表、索引、VIEW 都在，缺了才建。
+每一步處理這一輪排定的那天（台灣時間；Airflow 啟動時補跑錯過的那一輪、重試，都還是排定的那天）；被股價線觸發、手動觸發的沒有排定時間，處理這一輪建立的那天。同一輪的每一步都是同一天，跑過午夜也一樣。每一步開始時都比對 `schema/*.sql` 和資料庫上次建表時的雜湊值（記在資料庫 `tw_stock` schema 的 COMMENT，還原舊備份也看得出來），不一樣就失敗、不寫：先跑 `wsl docker compose run --rm setup`（建表、更新 VIEW）再重跑。
 
-1. **crawler**（`--part twse`）：證交所分步驟依序：開休市日期、市場成交 → 收盤行情 → 處置股 → 注意股和其他（後面要靠前面判斷那天是不是交易日）。某一份抓失敗就記下來，繼續抓下一份。
-2. **transform**（`--part twse`）：每份 raw 整理成 stage。raw 沒抓到就跳過；程式出錯（例如官方改了欄位）就不跑 analyze。
-3. **analyze**：先確認往前 30 個交易日的交易日、注意股、處置股都有資料，缺一天那天就不算（會算錯）；再算每檔離處置還差幾次。
+**股價線**（`tw_stock_stock_line`，週一～六 18:00，一輪不到一分鐘）：
 
-**新聞線**（08:00、11:00、14:00、17:00、20:00、23:00，加上股價線跑完那一次）：
+1. **crawler**：證交所分步驟依序（後面要靠前面判斷那天是不是交易日）：`crawl_twse_calendar` 開休市日期、市場成交 → `crawl_twse_stock_price` 收盤行情 → `check_trading_day` 分岔：休市（假日、週末、平常的週六）走 `skip_no_trading`，後面全部跳過（只抓了開休市日期、收盤行情那兩下；不抓處置股、注意股，不重試、不觸發新聞線）；平日卻沒有收盤行情的，例如颱風假還沒確認，照常往下→ `crawl_twse_punish` 處置股 → `crawl_twse_notice` 注意股、注意累計名單、上市公司清單。某一份抓失敗就記下來，繼續抓下一份，下一步照樣做。收盤行情 14:30 就有了；處置股、注意股 17:30～17:45 才公布，萬一還沒公布，處置股那一步失敗：每小時重試一次、最多 4 次（到 22:00 多一點）。注意股（含注意累計名單）通常一起公布，偶爾名單晚一點：也是每小時重試、最多 4 次（注意累計名單只有最新一份，錯過就補不回來）。開休市日期是證交所一時連不上才會失敗：15 分鐘後重試、最多 2 次；收盤行情 14:30 就公布了，18:00 抓不到是證交所出狀況：30 分鐘後重試、最多 4 次（到 20:00 左右）。平常 22:00 多一點就跑完；處置股、注意股都很晚才好的少見情況會跑過 23:00，那天的檢查會報，隔天看得到結果。最後的 `end` 接在 `analyze`（休市是 `skip_no_trading`）後面：算不出還差幾次（例如注意股、處置股沒抓到）這一輪就算失敗；只缺不影響還差幾次的（收盤行情、注意累計名單），這一輪是綠的、那一步是紅的，要看 Airflow 上的格子。
+2. **transform**（`transform_twse`）：每份 raw 整理成 stage。crawler 有失敗照樣跑（raw 沒抓到就跳過）；程式出錯（例如官方改了欄位）就不跑 analyze。
+3. **analyze**：先確認往前 30 個交易日的交易日、注意股、處置股都有資料，缺一天那天就不算（會算錯）；再算每檔離處置還差幾次。成功就觸發一次新聞線。
 
-1. **crawler**（`--part news`）：讀 `stage_watched_stock` 決定查哪些公司；觀測站（重大訊息清單 → 全文）、新聞（FinMind 清單 → 新聞網頁）兩條同時。新聞網頁是別人家的網站，打開時有限制：只打 http(s)、不打內部網址（每一站轉址都檢查）、只讀網頁、最多 5 MB、60 秒內讀完（太慢算暫時性的失敗，會重試）。
-2. **transform**（`--part news`）：重大訊息、新聞整理成 stage。程式出錯就不跑 ai。
-3. **ai**：公告分類 → 新聞摘要 → 新聞 RAG → 同一件事 → 卡片 AI 摘要。失敗只影響 AI 的結果，網站照常。沒設 `ANTHROPIC_API_KEY` 就只做不用 Claude 的新聞 RAG、同一件事。
+**新聞線**（`tw_stock_news_line`，08:00、11:00、14:00、17:00、20:00、23:00，加上股價線跑完那一次）：讀 `stage_watched_stock` 決定查哪些公司，分兩條平行，最後一起寫卡片：
 
-**回補**（`main.py backfill`）：兩條線都跑，先股價線、再新聞線（新聞線要讀股價線整理好的注意股）。股價線有失敗照樣跑新聞線，最後結束代碼 1。
+```
+start ┬ 觀測站：crawl_mops_list → crawl_mops_detail → transform_mops ──────→ ai_classify ──────────────────────┐
+      └ 新聞：crawl_stock_news → crawl_news_detail → transform_stock_news → ai_summary → ai_embed → ai_story ┴→ ai_card
+```
 
-同一條線同一時間只跑一輪：開始前鎖住自己的檔案，上一輪還沒跑完就排隊等（最多 2 小時）。兩條線可以同時跑（寫不同的表）；回補、建表兩個一起鎖。
+1. **crawler**：觀測站（`crawl_mops_list` 重大訊息清單 → `crawl_mops_detail` 全文）、新聞（`crawl_stock_news` FinMind 清單 → `crawl_news_detail` 新聞網頁）。新聞網頁是別人家的網站，打開時有限制：只打 http(s)、不打內部網址（每一站轉址都檢查）、只讀網頁、最多 5 MB、60 秒內讀完（太慢算暫時性的失敗，會重試）。
+2. **transform**（`transform_mops` 重大訊息、`transform_stock_news` 新聞）：各自那條抓完就整理成 stage。crawler 有失敗照樣跑；程式出錯就不跑那條的 AI。
+3. **ai**：兩條各自整理完就做自己的 AI：觀測站 `ai_classify` 公告分類、新聞 `ai_summary` 新聞摘要（ai worker 不用閒著等另一條）。新聞那條接著 `ai_embed` 新聞 RAG → `ai_story` 同一件事；兩條在 `ai_card` 卡片 AI 摘要匯合，每一步都是前一步成功才做（AI 的步驟有任務失敗也算成功：失敗的那幾則記在 `tw_stock.job_run`，下一輪再排，不擋住後面的向量、卡片；整批都失敗（至少 3 個全部失敗，例如金鑰過期、額度用完）才算失敗，Airflow 上看得到紅色）：卡片只在兩條都整理好、AI 都成功時才寫（資料不完整寫出來的卡片不會自己更正；沒寫成的，下一輪新聞線會補）。失敗只影響 AI 的結果，網站照常。沒設 `ANTHROPIC_API_KEY` 時要呼叫 Claude 的步驟什麼都不做，新聞 RAG、同一件事照做。
+
+**回補**（`tw_stock_backfill`，手動觸發，表單填開始、結束（空的＝補到今天）、要不要全部重抓）：兩條線都跑，先股價線、再新聞線（新聞線要讀股價線整理好的注意股）。股價線有失敗照樣跑新聞線；最後的 `end` 要兩條線都成功，哪一條失敗這一輪就算失敗。不重試、沒有時間上限。
+
+同一條線同一時間只跑一輪（`max_active_runs=1`），兩條線、回補可以同時跑：每一步寫入都只讓比較新的抓取蓋掉舊的，重跑不會重複。建表、更新 VIEW 會鎖住很多表，在 `wsl docker compose run --rm setup` 做（`docker compose up` 時也會跑）：要挑資料線沒在跑的時候（在 Airflow 畫面上看沒有正在跑的 tw_stock_* ），不然可能和正在寫的步驟互相卡住。
 
 ## 有失敗時怎麼查、怎麼補
 
-1. 有沒有成功：`Get-ScheduledTaskInfo G2-attention_stock_tracker-daily`（股價線）、`G2-attention_stock_tracker-news`（新聞線），`LastTaskResult` 0＝成功、1＝有失敗。
-2. 看 `data/logs/daily-YYYY-MM-DD.log`（股價線）、`data/logs/news-YYYY-MM-DD.log`（新聞線）裡標 `✗` 的行，或查任務歷史：`SELECT task, args, error FROM tw_stock.job_run WHERE status = 'failure' AND started_at >= CURRENT_DATE`。
+1. 有沒有成功：Airflow 畫面上 `tw_stock_stock_line`、`tw_stock_news_line` 每一輪的每一步（紅色＝失敗）。
+2. 點失敗的 task 看 log 裡標 `✗` 的行，或查任務歷史：`SELECT task, args, error FROM tw_stock.job_run WHERE status = 'failure' AND started_at >= CURRENT_DATE`。
 
 | log 裡看到 | 意思 | 怎麼做 |
 |---|---|---|
 | `crawl_notice(date_yyyymmdd='20261113') ✗ 連線逾時` | 那一份沒抓到 | 補跑那天 |
-| `transform 有任務失敗，不跑 analyze`（或 `不跑 ai`） | 整理時程式出錯 | 修好程式再補跑 |
+| `transform_twse`（或 `transform_mops`、`transform_stock_news`）失敗，後面的 `analyze`（或 AI）是 upstream_failed | 整理時程式出錯 | 修好程式再補跑 |
 | `缺少必要的資料，不算：[...]` | 那天需要的資料還沒有 | 補跑那天 |
 
-3. 補跑 11/13：`uv run python main.py backfill --start 20261113 --end 20261113`（兩條線都跑）。重跑不會重複（見下面的冪等）。也可以從出錯的那一步開始一步一步跑（crawler 一定要加 `--part twse` 或 `--part news`：新聞的部分要讀證交所整理好的注意股，中間要先跑 transform；transform 不加就兩個都做，先證交所）：
+3. 補跑 11/13：觸發 `tw_stock_backfill`，開始、結束都填 `20261113`（兩條線都跑）。重跑不會重複（見下面的冪等）。只補其中一步：Airflow 上對那一輪失敗的 task 按 Clear（後面的 task 會接著跑），或在本機一步一步跑（順序照上面每條線的步驟）：
 
 ```
-uv run python -m crawler.producer   backfill --start 20261113 --end 20261113 --part twse
-uv run python -m transform.producer backfill --start 20261113 --end 20261113 --part twse
-uv run python -m analyze.producer   backfill --start 20261113 --end 20261113
-uv run python -m crawler.producer   backfill --start 20261113 --end 20261113 --part news
-uv run python -m transform.producer backfill --start 20261113 --end 20261113 --part news
-uv run python -m ai.producer        backfill --start 20261113 --end 20261113
+uv run python -m pipeline.steps crawl_twse_punish --start 20261113 --end 20261113
+uv run python -m pipeline.steps transform_twse --start 20261113 --end 20261113
+uv run python -m pipeline.steps analyze        --start 20261113 --end 20261113
 ```
 
-單獨跑 `ai.producer` 時照這個順序：新聞線的 crawler、transform 跑完再跑 ai（卡片只看公告、新聞清單抓過沒，整理成 stage 要在它前面）。
+單獨跑 AI 的步驟時照順序：新聞線的 crawler、transform 跑完再跑 ai（卡片只看公告、新聞清單抓過沒，整理成 stage 要在它前面）。
 
 - 改了規則或 transform，要從 raw 重算一段期間：`scripts\run_rebuild.bat 20260701`（先跑測試，再跑 transform、analyze，不打 API）。
-- 官方事後更正了某天的資料：`main.py backfill --start <那天>`。還差幾次要往回看 30 個交易日，所以會一起重算到今天。
+- 官方事後更正了某天的資料：`tw_stock_backfill` 從那天補到今天。還差幾次要往回看 30 個交易日，所以會一起重算到今天。
 - 注意累計名單只有最新一份，漏跑要在下一個交易日收盤前補。
 
 ## crawler：API → raw
@@ -162,20 +166,17 @@ uv run python -m ai.producer        backfill --start 20261113 --end 20261113
 ## 常用指令
 
 ```
-uv run python main.py                                   # 股價線：今天
-uv run python main.py news                              # 新聞線：今天
-uv run python main.py backfill --start 20260701         # 兩條線跑一段期間（可加 --end；--refetch 全部重抓）
-uv run python -m crawler.producer daily --part twse|news  # 只跑一步（或 backfill --start ... --part …；crawler 一定要給 --part，transform 不給就兩個都做，analyze、ai 沒有）
+uv run python -m pipeline.steps analyze                 # 只跑一步（今天；可加 --start、--end，crawler 可加 --refetch）
 uv run python -m analyze.backtest                       # 回測
 uv run pytest                                           # 測試（連不到 PostgreSQL 的整合測試自動跳過）
-uv run python scripts/check_health.py                   # 檢查資料線、網站、備份有沒有問題（排程每天 22:30 跑，有問題跳 Windows 通知）
+uv run python scripts/check_health.py                   # 檢查股價線的結果、網站、備份（Airflow 每天 23:00 跑；手動加 --notify 跳 Windows 通知）
 uv run python scripts/ai_report.py                      # AI 最近 7 天：每個版本問幾筆、重問幾成、失敗幾次、花多少、幾成沒通過檢查（可加 --days 30）
 uv run python scripts/check_backup.py                   # 備份還原到另一個資料庫，確認還原得回來（做完刪掉）
 ```
 
 改了 `schema/` 的欄位：程式不會刪表重建；已經存在的表要加欄位，在 schema 裡寫 `ALTER TABLE … ADD COLUMN IF NOT EXISTS`（例如 `schema/ai.sql` 的 `ai_card_summary.announcement_count`），其他改法要自己下 `ALTER TABLE`。
 
-push 到 GitHub 時，CI（`.github/workflows/ci.yml`）自動跑 ruff 和全部測試（另外開一個用完就丟的 PostgreSQL 跑整合測試），結果在 GitHub 的 Actions 頁。
+push 到 GitHub 時，CI（`.github/workflows/ci.yml`）自動跑 ruff 和全部測試（另外開一個用完就丟的 PostgreSQL 跑整合測試），另一個 job 裝 Airflow 讀一次 `dags/`、檢查每條線的步驟和順序（`tests/test_dags.py`），結果在 GitHub 的 Actions 頁。
 
 ## 備份
 
@@ -189,44 +190,18 @@ push 到 GitHub 時，CI（`.github/workflows/ci.yml`）自動跑 ruff 和全部
 gzip -dc data/backup/tw_stock_20261114_233000.sql.gz | wsl docker exec -i postgres psql -U postgres -d postgres
 ```
 
-## 排程（Windows 工作排程器）
+## 排程（Airflow）
 
-| 工作 | 時間 | 執行 | log |
-|---|---|---|---|
-| `G2-attention_stock_tracker-daily` | 週一～五 18:00～22:00 每小時（股價線，當天跑完就跳過） | `scripts\run_daily.bat` | `data/logs/daily-YYYY-MM-DD.log` |
-| `G2-attention_stock_tracker-news` | 每天 08:00、11:00、14:00、17:00、20:00、23:00（新聞線） | `scripts\run_news.bat` | `data/logs/news-YYYY-MM-DD.log` |
-| `G2-attention_stock_tracker-backup` | 週一～五 23:30 | `scripts\run_backup.bat` | `data/backup.log` |
-| `G2-attention_stock_tracker-check` | 每天 22:30（股價線最後一次 22:00 之後） | `scripts\run_check.bat` | `data/logs/check-YYYY-MM-DD.log` |
+| DAG | 時間 | 做什麼 |
+|---|---|---|
+| `tw_stock_stock_line` | 週一～六 18:00（證交所還沒公布就每小時重試，到 22:00） | 股價線 |
+| `tw_stock_news_line` | 每天 08:00、11:00、14:00、17:00、20:00、23:00，加上股價線跑完那一次 | 新聞線 |
+| `tw_stock_backup` | 週一～五 23:30 | `scripts/backup_db.py` |
+| `tw_stock_health_check` | 每天 23:00 | `scripts/check_health.py` |
+| `tw_stock_backfill` | 手動 | 回補一段期間 |
 
-- 背景執行（`conhost.exe --headless`）；錯過時開機後補跑；關機或睡眠時不會跑。log 留 30 天，永久的紀錄是 `tw_stock.job_run`。
-- 每天的檢查（`scripts/check_health.py`）看四件事：今天是交易日，股價線就要有今天的記號（還在跑的先放過，隔天看上一個交易日的記號補報）；最近一次新聞線成功、照排程應該跑完的那一次有跑；資料 API 的 `/health`、網頁打得開；最新的備份在 3.5 天內。有問題就跳 Windows 通知（要登入著才看得到），結束代碼 1：工作排程器的「上次執行結果」也看得到。四個 .bat 都把結束代碼傳出去。
-- `Start-ScheduledTask <工作名稱>` 手動跑一次；`Get-ScheduledTaskInfo <工作名稱>` 看結果。
-
-重灌時重建（backup 換檔名、時間 23:30，不用每小時那一行，加 `-ExecutionTimeLimit (New-TimeSpan -Hours 1)`）：上一次還在跑時，下一次不會再開一份（工作排程器預設）。
-
-```powershell
-$action   = New-ScheduledTaskAction -Execute conhost.exe -Argument "--headless cmd.exe /c `"$(Resolve-Path scripts\run_daily.bat)`""
-$trigger  = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday,Tuesday,Wednesday,Thursday,Friday -At 18:00
-$trigger.Repetition = (New-ScheduledTaskTrigger -Once -At 18:00 -RepetitionInterval (New-TimeSpan -Hours 1) -RepetitionDuration (New-TimeSpan -Hours 4 -Minutes 1)).Repetition   # 每小時，到 22:00
-$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable
-Register-ScheduledTask -TaskName G2-attention_stock_tracker-daily -Action $action -Trigger $trigger -Settings $settings
-```
-
-新聞線（每天，08:00 起每 3 小時，到 23:00）：
-
-```powershell
-$action   = New-ScheduledTaskAction -Execute conhost.exe -Argument "--headless cmd.exe /c `"$(Resolve-Path scripts\run_news.bat)`""
-$trigger  = New-ScheduledTaskTrigger -Daily -At 08:00
-$trigger.Repetition = (New-ScheduledTaskTrigger -Once -At 08:00 -RepetitionInterval (New-TimeSpan -Hours 3) -RepetitionDuration (New-TimeSpan -Hours 15 -Minutes 1)).Repetition   # 每 3 小時，到 23:00
-$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable
-Register-ScheduledTask -TaskName G2-attention_stock_tracker-news -Action $action -Trigger $trigger -Settings $settings
-```
-
-每天的檢查（每天 22:30）：
-
-```powershell
-$action   = New-ScheduledTaskAction -Execute conhost.exe -Argument "--headless cmd.exe /c `"$(Resolve-Path scripts\run_check.bat)`""
-$trigger  = New-ScheduledTaskTrigger -Daily -At 22:30
-$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 10)
-Register-ScheduledTask -TaskName G2-attention_stock_tracker-check -Action $action -Trigger $trigger -Settings $settings
-```
+- 時間都是台灣時間；Airflow 跑在 docker compose 裡（`airflow-apiserver`、`airflow-scheduler`、`airflow-dag-processor`），電腦關機或 WSL 停掉時不會跑；Airflow 再啟動時只補最近錯過的那一輪（`catchup=False`），更早錯過的不補，要補就跑 `tw_stock_backfill`（每天的檢查會報上一個交易日沒有結果）。被股價線觸發的那次新聞線處理今天：手動重跑過去某天的股價線，不會順便補那天的新聞，要補用 `tw_stock_backfill`。
+- 每一步的 log 在 Airflow 畫面上（檔案在 `data/airflow/logs/`）；永久的紀錄是 `tw_stock.job_run`。
+- 每天的檢查（`scripts/check_health.py`）看：今天是交易日（週六的補行交易日也算）、過了 22:50，規則引擎就要有今天的結果（`app_progress`），上一個交易日也要有；新聞線最近 4 小時內有成功抓到新聞清單（每一輪都會重抓當天的清單，太久沒有＝新聞線沒在跑：Airflow 停了、一直失敗、FinMind 的 token 過期；不看新聞網頁有沒有失敗，新聞網站常擋，會天天誤報）；資料 API 的 `/health`、網頁打得開；最新的備份在 3.5 天內。有問題結束代碼 1：`tw_stock_health_check` 那個 task 變紅。
+- 手動跑一次：DAG 右上角的 Trigger。登入帳號 `admin`，密碼在 `data/airflow/auth/passwords.json`（第一次啟動時產生）。
+- 以前的 Windows 工作排程器（`G2-attention_stock_tracker-daily`、`-news`、`-backup`、`-check`）要停用或刪掉，不然會和 Airflow 重複跑：`Unregister-ScheduledTask -TaskName G2-attention_stock_tracker-daily -Confirm:$false`（四個都做）。

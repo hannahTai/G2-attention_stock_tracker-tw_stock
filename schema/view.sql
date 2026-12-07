@@ -270,7 +270,7 @@ LEFT JOIN ai_news_story st   -- 每則新聞一列
 -- 新聞線的 crawler 抓重大訊息、新聞也讀這裡（股價線整理好當天的注意股以後；還沒有那天就用之前最近一個交易日，見 repository.watched_companies）。
 -- 處置中、在注意累計名單上的股票一定是最近被列注意過的，所以不用另外加。
 -- is_company：上市公司（權證、ETF 為否：規則引擎照樣算，但沒有重大訊息、不查新聞、不寫 AI 摘要）
--- 29＝30 個交易日（含當天）－1：和 common/rules.py 的 WATCH_WINDOW_DAYS 要一樣（tests/test_main.py 會檢查）。
+-- 29＝30 個交易日（含當天）－1：和 common/rules.py 的 WATCH_WINDOW_DAYS 要一樣（tests/test_schema.py 會檢查）。
 -- 資料最前面的 29 個交易日不夠 30 天，從第一個交易日算起（和 app_card 一樣）
 CREATE VIEW stage_watched_stock AS
 WITH trading AS (   -- 交易日：照 stage_trading_day（和規則引擎一樣）；那天在 stage_trading_day 整個沒有列（市場成交那個月還沒抓到）、

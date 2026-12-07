@@ -88,10 +88,13 @@ def read_stage(end: datetime.date) -> tuple[list[datetime.date], pd.DataFrame, p
 
 
 def replace_app(progress: pd.DataFrame, dates: pd.DataFrame, day: datetime.date) -> None:
-    """先清掉那天的 app 列，再寫入新算的（記上 process_date＝今天）。放在同一個交易裡，失敗就不變。"""
+    """先清掉那天的 app 列，再寫入新算的（記上 process_date＝今天）。放在同一個交易裡，失敗就不變。
+    同一天同時只讓一個交易清、寫（每天的股價線和回補可能同時算同一天）：不鎖的話，後面的 DELETE 看不到前面剛寫的列，
+    INSERT 撞主鍵失敗。交易結束自動放開。"""
     process_date = date_utils.today()
 
     with repository.get_engine().begin() as conn:
+        conn.execute(sqlalchemy.text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": f"app/{day}"})
         for table in APP_TABLES:
             repository.delete_where_in(conn, table, "trade_date", [day])
         repository.insert_rows(conn, "app_progress", progress.assign(process_date=process_date))

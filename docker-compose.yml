@@ -6,28 +6,30 @@
 #   wsl docker compose ps                   # 看狀態
 #   wsl docker compose logs -f celery-transform   # 看 log（服務名稱見下面；log 檔另外存在 data/logs/）
 #   wsl docker compose down                 # 停掉（資料留在 volume pgdata）
-#   wsl docker compose run --rm producer python main.py                       # 跑一次股價線（證交所 → 整理 → 還差幾次）
-#   wsl docker compose run --rm producer python main.py news                  # 跑一次新聞線（觀測站、新聞 → 整理 → AI）
-#   wsl docker compose run --rm producer python main.py backfill --start 20261101   # 回補（兩條線）
+#   資料線的排程、手動跑一次、回補：都在 Airflow 的畫面（http://localhost:8081，DAG 見 dags/）
 #
 # 網址（本機）：
 #   網頁      http://localhost:8502
 #   資料 API  http://localhost:8001/docs
 #   Flower    http://localhost:5556     看 worker、任務的執行狀況
+#   Airflow   http://localhost:8081     排程、每一步的狀態、手動觸發（帳號 admin，密碼在 data/airflow/auth/passwords.json）
 #   RabbitMQ  http://localhost:15673    管理介面（帳密 .env 的 RABBITMQ_USER／RABBITMQ_PASSWORD）
 #   資料庫    localhost:5432
-# RabbitMQ、Flower 的埠號故意不用預設的 5672、15672、5555：課程的容器已經佔用了。
+# RabbitMQ、Flower、Airflow 的埠號故意不用預設的 5672、15672、5555、8080：課程的容器已經佔用了。
 # 只有網頁（8502）開給別台電腦（同一個網路的手機、筆電）；資料庫、RabbitMQ、Flower、資料 API 只開在這台電腦（127.0.0.1），
-# 別台電腦連不到（Windows 上的 main.py、排程、pytest 照樣用 127.0.0.1 連得到）。
+# 別台電腦連不到（Windows 上的 pytest、手動跑的程式照樣用 127.0.0.1 連得到）。
 #
 # 連線設定（密碼等）從 .env 讀；容器之間用服務名稱連（db、rabbitmq、api），所以 x-app 會蓋掉 .env 的主機和埠號。
 # 資料庫、RabbitMQ、Flower 的帳號密碼一定要在 .env 設（DB_USER、DB_PASSWORD、RABBITMQ_USER、RABBITMQ_PASSWORD、FLOWER_USER、FLOWER_PASSWORD），
 # 沒設 docker compose 會直接停下來說缺哪個。
 # 不要用 docker compose down -v：-v 會連 volume 一起刪，資料庫就沒了。
 
-# 專案的 image（Dockerfile）：setup、api、web、producer、七個 Celery worker 都用同一個，只是指令不同
+# 專案的 image（Dockerfile 的 app stage）：setup、api、web、七個 Celery worker 都用同一個，只是指令不同；
+# Airflow 的服務用 airflow stage（只有 Airflow、psql 和 DAG；每一步用 DockerOperator 起 app 的臨時容器跑）
 x-image: &image
-  build: .
+  build:
+    context: .
+    target: app
   image: attention-stock-tracker
   logging:                              # 畫面上的 log（docker compose logs）：每個容器最多 3 個 10MB 的檔，舊的自動丟掉
     driver: json-file
@@ -44,7 +46,7 @@ x-app: &app
     DB_PORT: "5432"
     RABBITMQ_HOST: rabbitmq
     RABBITMQ_PORT: "5672"
-    USE_CELERY: "1"                     # 容器裡的 producer 把任務送進 RabbitMQ，給 worker 做
+    USE_CELERY: "1"                     # 資料線的每一步（Airflow 的 task）把任務送進 RabbitMQ，給 worker 做
     API_URL: http://api:8001
     LOG_DIR: /app/logs
     HF_HOME: /app/data/hf               # 新聞 RAG 的 embedding 模型（bge-m3，約 2.3 GB）下載到這裡，重建 image 不用再下載
@@ -61,6 +63,48 @@ x-celery: &celery
   volumes:
     - ./data/logs:/app/logs             # worker 的 log 另外寫在本機的 data/logs/（每天一個檔，留 30 天；見 common/logs.py）
 
+# Airflow 的服務共同的。每一步用 DockerOperator 起專案 image 的臨時容器跑（課程的串法三，DAG 見 dags/）：
+# - 下面的專案連線設定（和 .env）不是 Airflow 自己用的，是 task 執行時複製給臨時容器的（dags/tw_stock_common.py 的 STEP_ENV_NAMES）
+# - /var/run/docker.sock：只掛給 airflow-scheduler，讓它起容器（等於可以操作這台電腦的 Docker）
+# - HOST_PROJECT_DIR：專案在主機上的路徑（WSL 看到的，例如 /mnt/d/…/G2-attention_stock_tracker-tw_stock），備份把 data/backup 掛進臨時容器
+x-airflow: &airflow
+  <<: *app
+  build:
+    context: .
+    target: airflow
+  image: attention-stock-tracker-airflow
+  environment:
+    DB_HOST: db
+    DB_PORT: "5432"
+    RABBITMQ_HOST: rabbitmq
+    RABBITMQ_PORT: "5672"
+    USE_CELERY: "1"
+    API_URL: http://api:8001
+    WEB_URL: http://web:8502            # scripts/check_health.py 檢查網頁
+    PG_DUMP: ""                         # 備份用容器裡的 pg_dump（.env 的 PG_DUMP 是 Windows 的路徑，容器裡用不到）
+    BACKUP_DIR: /app/data/backup
+    LOG_DIR: /app/logs
+    STEP_IMAGE: attention-stock-tracker   # 臨時容器的 image（上面的 x-image）
+    STEP_NETWORK: tw_stock_network        # 臨時容器接的網路（最下面的 networks），用服務名稱連 db、rabbitmq
+    HOST_PROJECT_DIR: ${HOST_PROJECT_DIR:?.env 要設 HOST_PROJECT_DIR（專案在 WSL 看到的路徑，例如 /mnt/d/…/G2-attention_stock_tracker-tw_stock）}
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__CORE__DAGS_FOLDER: /app/dags
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
+    AIRFLOW__CORE__DEFAULT_TIMEZONE: Asia/Taipei
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-apiserver:8080/execution/
+    AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: admin:admin
+    AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE: /opt/airflow/auth/passwords.json
+    AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:?.env 要設 AIRFLOW_JWT_SECRET（隨便一串夠長的亂碼）}
+    # 帳號密碼不放進網址（密碼有 @、: 這類字元網址會讀錯），用 PostgreSQL 的環境變數 PGUSER、PGPASSWORD 給
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://db:5432/airflow
+    PGUSER: ${DB_USER}
+    PGPASSWORD: ${DB_PASSWORD}
+  volumes:
+    - ./data/airflow/logs:/opt/airflow/logs
+    - ./data/airflow/auth:/opt/airflow/auth
+    - ./data/backup:/app/data/backup    # 沒有這個資料夾 docker compose 會建（備份的臨時容器要掛它，Docker 不會幫 bind mount 建資料夾）
+
 services:
   # ---------- 儲存、佇列 ----------
   # PostgreSQL 17（含 pgvector，之後要用向量直接 CREATE EXTENSION vector）
@@ -75,7 +119,7 @@ services:
       TZ: Asia/Taipei
       PGTZ: Asia/Taipei
     ports:
-      - "127.0.0.1:5432:5432"           # 本機的程式（main.py、排程、pytest）連得到；別台電腦連不到
+      - "127.0.0.1:5432:5432"           # 本機的程式（pytest、手動跑的程式）連得到；別台電腦連不到
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:                        # 資料庫真的能連了，才啟動後面的服務
@@ -84,7 +128,7 @@ services:
       timeout: 3s
       retries: 20
 
-  # RabbitMQ：任務佇列（producer 送任務進來，worker 拿去做）
+  # RabbitMQ：任務佇列（資料線的每一步送任務進來，worker 拿去做）
   rabbitmq:
     image: rabbitmq:3.13-management-alpine
     hostname: rabbitmq                  # 固定主機名稱：RabbitMQ 的資料（帳號、佇列）依主機名稱存，不固定的話每次重建容器都會重來
@@ -95,7 +139,7 @@ services:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?.env 要設 RABBITMQ_USER}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?.env 要設 RABBITMQ_PASSWORD}
     ports:
-      - "127.0.0.1:5673:5672"           # 本機的 producer 要送任務進來時用（.env 設 USE_CELERY=1、RABBITMQ_PORT=5673）
+      - "127.0.0.1:5673:5672"           # 本機手動跑 pipeline.steps 要送任務進來時用（.env 設 USE_CELERY=1、RABBITMQ_PORT=5673）
       - "127.0.0.1:15673:15672"         # 管理介面
     volumes:
       - rabbitmq-data:/var/lib/rabbitmq
@@ -108,7 +152,8 @@ services:
   # 建資料庫、建表、重建 VIEW（已經存在的表跳過），做完就結束
   setup:
     <<: *app
-    command: ["python", "-c", "from common import repository; repository.create_tables(); print('tables ready')"]
+    # schema/*.sql 改過（或還沒建）才建表、更新 VIEW：建表會鎖住很多表，沒改就不做，不會和正在跑的資料線互相卡住
+    command: ["python", "-c", "from common import repository as r; changed = r.applied_schema_hash() != r.schema_hash(); changed and r.create_tables(); print('tables updated' if changed else 'tables already up to date')"]
     depends_on:
       db:
         condition: service_healthy
@@ -180,29 +225,57 @@ services:
       rabbitmq:
         condition: service_healthy
 
-  # producer：決定要做哪些任務、送進佇列（main.py 或 python -m crawler.producer…）。平常不啟動，用 run 執行一次：
-  #   wsl docker compose run --rm producer python main.py
-  producer:
-    <<: *app
-    profiles: ["manual"]                # docker compose up 不會啟動它
-    command: ["python", "main.py"]
-    volumes:
-      - ./data:/app/data                # main.py 的檔案鎖（同一條線同一時間只跑一輪）放在本機的 data/
+  # ---------- Airflow（排程、流程控制；DAG 見 dags/）----------
+  # 每一步是一個 task：DockerOperator 起專案 image 的臨時容器跑 python -m pipeline.steps，送一批任務給上面的 Celery worker、等做完。
+  # LocalExecutor：task 由 airflow-scheduler 起臨時容器跑（它複製連線設定給臨時容器）；Airflow 自己的資料存在同一個 PostgreSQL 的 airflow 資料庫。
+  # 登入：SimpleAuthManager，帳號 admin；第一次啟動產生的密碼寫在本機的 data/airflow/auth/passwords.json
+  airflow-init:
+    <<: *airflow
+    command: ["sh", "/app/scripts/airflow_init.sh"]
+    depends_on:                         # 只要資料庫：不等 setup（setup 改 schema 時卡住，Airflow 也照樣起來）
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  airflow-apiserver:
+    <<: *airflow
+    command: ["airflow", "api-server", "--port", "8080"]
+    ports:
+      - "127.0.0.1:8081:8080"           # 只開在這台電腦；8080 被課程的 Airflow 佔用
     depends_on:
-      celery-crawl-twse:
-        condition: service_started
-      celery-crawl-mops:
-        condition: service_started
-      celery-crawl-finmind:
-        condition: service_started
-      celery-crawl-news:
-        condition: service_started
-      celery-transform:
-        condition: service_started
-      celery-analyze:
-        condition: service_started
-      celery-ai:
-        condition: service_started
+      airflow-init:
+        condition: service_completed_successfully
+    healthcheck:                        # 開好了沒：scheduler 要等它（task 執行時要連它的 execution API）
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/api/v2/monitor/health', timeout=5)"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+    restart: unless-stopped
+
+  airflow-scheduler:
+    <<: *airflow
+    command: ["airflow", "scheduler"]
+    volumes:                            # 只有 scheduler 起臨時容器（LocalExecutor）：只有它拿 docker.sock
+      - ./data/airflow/logs:/opt/airflow/logs
+      - ./data/airflow/auth:/opt/airflow/auth
+      - ./data/backup:/app/data/backup
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+      airflow-apiserver:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  airflow-dag-processor:
+    <<: *airflow
+    command: ["airflow", "dag-processor"]
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
 
   # ---------- 網站 ----------
   # 資料 API（FastAPI）：網頁只打這個，不直接連資料庫
@@ -235,3 +308,8 @@ volumes:
     name: pgdata
   # RabbitMQ 的資料（帳號、佇列）；搭配上面固定的 hostname，重建容器也留著
   rabbitmq-data:
+
+networks:
+  # 固定名稱：Airflow 起的臨時容器（DockerOperator）用這個名字接進來，才連得到 db、rabbitmq（課程的 my_network）
+  default:
+    name: tw_stock_network

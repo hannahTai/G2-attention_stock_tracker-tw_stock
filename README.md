@@ -27,7 +27,7 @@ Source → Ingest → Storage → Process → Serve → Observe
 ```
 📁 Source：證交所 API、觀測站 API、FinMind 新聞、新聞網站
   ↓
-📥 Ingest：Python requests；股價線週一～五 18:00～22:00 每小時、新聞線每天 08:00 起每 3 小時
+📥 Ingest：Python requests；Airflow 排程：股價線週一～六 18:00（證交所晚公布就每小時重試到 22:00）、新聞線每天 08:00 起每 3 小時
   ↓
 💾 Storage：PostgreSQL（raw / stage / app）
   ↓
@@ -41,7 +41,7 @@ Source → Ingest → Storage → Process → Serve → Observe
 | 階段 | 工具 |
 |---|---|
 | Source | 證交所 API（注意股、處置股、注意累計名單、開休市日期、市場成交、收盤行情、上市公司）、公開資訊觀測站 API（重大訊息、重大訊息全文）、FinMind API（個股新聞）、新聞網站（新聞網頁的 `<head>`） |
-| Ingest | Python requests；Celery + RabbitMQ 任務佇列（證交所、觀測站、FinMind 各一個 worker 限速，新聞網頁同時 4 個、照網站輪流，Flower 監看）；Windows 工作排程器（之後 Airflow） |
+| Ingest | Python requests；Celery + RabbitMQ 任務佇列（證交所、觀測站、FinMind 各一個 worker 限速，新聞網頁同時 4 個、照網站輪流，Flower 監看）；Airflow 3 只管排程、流程控制（每一步用 DockerOperator 起專案 image 的臨時容器跑，見 `dags/`） |
 | Storage | PostgreSQL 三層：`raw_*`（API 原文）→ `stage_*`（清理後）→ `app_*`（引擎結果），另外 `ai_*`（AI 結果、LLM 呼叫紀錄）；之後 Cloud SQL、BigQuery |
 | Process | pandas：`transform/` 整理（raw → stage）、`analyze/` 規則引擎——依要點第六條算離處置還差幾次（stage → app）；`ai/` Claude API——公告分類、新聞摘要、卡片 AI 摘要（結構化輸出），新聞 RAG（本機 bge-m3 轉向量，pgvector 檢索） |
 | Serve | FastAPI 資料 API（只讀 `app_*` 表和 VIEW，回 JSON）＋ 網頁（FastAPI＋Jinja2 範本，首頁、卡片牆、個股頁、統計頁，只打 API、不連資料庫） |
@@ -67,16 +67,16 @@ Source → Ingest → Storage → Process → Serve → Observe
 
 ```
 crawler/                    抓資料：API → raw（producer → task → client → repository）
-├─ producer.py                producer：決定今天要抓哪些任務；`--part twse` 證交所（股價線）、`--part news` 觀測站、新聞兩條同時（新聞線）
+├─ producer.py                producer：決定要抓哪些任務（build_xxx：證交所分 4 步給股價線；觀測站、新聞給新聞線）
 ├─ task.py                    task：每個 crawl_xxx 任務抓一份、存進 raw（@app.task 註冊成 Celery 任務，見 common/worker.py）
 └─ client.py                  client：打證交所、觀測站、FinMind、新聞網頁（fetch_xxx，不存檔）、檢查回應內容
 transform/                  轉換：raw → stage（同樣的 producer → task 寫法）
-├─ producer.py                producer：產生任務清單（每份 raw 一個任務）並執行
+├─ producer.py                producer：產生任務清單（每份 raw 一個任務）
 ├─ task.py                    task：transform_xxx，每個 crawl_xxx 對應一個
 ├─ transformer.py             transformer：每個資料集 xxx_to_frame 攤平、clean_xxx 整理
 └─ parsing.py                 transformer 用的解析工具（去 HTML、轉數字、檢查欄位）
 analyze/                    分析：stage → app（同樣的 producer → task 寫法）
-├─ producer.py                producer：產生任務清單（每個日期一個任務）並依序執行
+├─ producer.py                producer：產生任務清單（每個日期一個任務）
 ├─ task.py                    task：analyze_progress(date_yyyymmdd)，一天一個任務
 ├─ engine.py                  規則引擎：依要點第六條算還差幾次、若再列注意的處置日期、幾號出關
 └─ backtest.py                回測（Observe）：引擎預測的處置 vs 真實處置公告
@@ -104,19 +104,19 @@ dashboard/                  網頁（FastAPI＋Jinja2）：打資料 API，不�
 └─ templates/、static/        網頁範本（首頁、卡片牆、個股頁、統計頁）、CSS、JS（首頁報價牆、下方拉出個股頁、統計頁切換）
 common/                     各資料夾共用（crawler、transform、analyze 彼此不互相 import，只用 common；ai 的新聞摘要例外，用 crawler/client.py）
 ├─ repository.py              repository：連線、建表、raw 表讀寫、stage／app 表讀寫
-├─ runner.py                  四個 producer 共用的任務執行：依序執行、好幾條任務鏈同時進行、暫時性失敗重試、列出失敗
-├─ cli.py                     四個 producer 共用的指令參數（daily／backfill、--refetch、--part；main.py 多一個 news）
+├─ runner.py                  每一步共用的任務執行：送進佇列（或本機依序執行）、等結果、暫時性失敗重試、列出失敗
 ├─ config.py                  設定（會因環境改變的值，從 .env 讀）
 ├─ worker.py                  Celery app 和任務共用的行為（重試、間隔）；USE_CELERY=1 時任務送進 RabbitMQ（佇列 crawl_twse、crawl_mops、crawl_finmind、crawl_news、transform、analyze、ai）
 ├─ date_utils.py              日期工具
 ├─ rules.py                   處置規則的常數（門檻、計入的款次、新制、處置天數、撮合間隔）：規則引擎和網頁共用
 └─ hash_utils.py              雜湊工具：url_md5（新聞的 news_id＝連結的 md5）
 schema/                     建表 SQL：raw.sql、stage.sql、app.sql、view.sql（給網頁讀的 VIEW）、ai.sql（AI 結果）、log.sql（任務歷史）
-scripts/                    .bat：排程（daily＝股價線、news＝新聞線、backup＝備份、check＝每天的檢查）、回補（backfill）、從 raw 重算（rebuild）、網站（web：API ＋ 網頁）；
+scripts/                    .bat：從 raw 重算（rebuild）、網站（web：API ＋ 網頁）；airflow_init.sh：Airflow 自己的資料庫；
                             .py：備份（backup_db）、確認備份還原得回來（check_backup）、每天的檢查（check_health）、AI 品質報表（ai_report）
 tests/                      測試
 docs/                       流程說明（flow.md）、任務與佇列（queues.md）、資料表（tables.md）、處置規則（rules.md）、AI 項目（ai_plan.md）、提案
-main.py                     兩條資料線：股價線（證交所 → transform → analyze）、新聞線（`main.py news`：觀測站、新聞 → transform → ai）
+pipeline/steps.py           資料線的每一步（python -m pipeline.steps <步驟>）：產生一批任務、送進佇列、等做完；Airflow 用 DockerOperator 起專案 image 的臨時容器跑
+dags/                       Airflow 的 DAG：股價線、新聞線、回補、備份、每天的檢查（排程、順序、重試、同一時間只跑一輪）
 ```
 
 ---
@@ -125,14 +125,15 @@ main.py                     兩條資料線：股價線（證交所 → transfor
 
 ### Docker Compose（一鍵啟動）
 
-PostgreSQL、RabbitMQ、7 個 Celery worker、Flower、資料 API、網頁全部用 Docker 跑（Docker 裝在 WSL 裡，在 PowerShell 要打 `wsl docker compose …`）：
+PostgreSQL、RabbitMQ、7 個 Celery worker、Flower、Airflow、資料 API、網頁全部用 Docker 跑（Docker 裝在 WSL 裡，在 PowerShell 要打 `wsl docker compose …`）：
 
 ```bash
-cp .env.example .env                                # 填入密碼（資料庫、RabbitMQ 一定要填；AI 項目要 ANTHROPIC_API_KEY，沒填就跳過）
-wsl docker compose up -d --build --remove-orphans       # 啟動（第一次會建表；--remove-orphans 順便刪掉 compose 檔已經拿掉的服務，例如舊的 celery-embed）
-wsl docker compose run --rm producer python main.py       # 跑一次股價線：任務送進 RabbitMQ，由 worker 執行
-wsl docker compose run --rm producer python main.py news  # 跑一次新聞線（要讀股價線整理好的注意股）
+cp .env.example .env                                # 填入密碼（資料庫、RabbitMQ、Flower、AIRFLOW_JWT_SECRET、HOST_PROJECT_DIR 一定要填；AI 項目要 ANTHROPIC_API_KEY，沒填就跳過）
+wsl docker compose up -d --build --remove-orphans       # 啟動（第一次會建表；--remove-orphans 順便刪掉 compose 檔已經拿掉的服務，例如舊的 producer）
 ```
+
+排程開始自動跑：打開 Airflow（http://localhost:8081，帳號 `admin`，密碼在 `data/airflow/auth/passwords.json`），`tw_stock_stock_line`、`tw_stock_news_line` 右上角 Trigger 可以手動跑一次；回補用 `tw_stock_backfill`（表單填期間）；改了 `schema/*.sql` 先跑 `wsl docker compose run --rm setup`（建表、更新 VIEW；沒跑的話每一步都會失敗、不寫）。
+以前用 Windows 工作排程器跑的（`G2-attention_stock_tracker-daily`、`-news`、`-backup`、`-check`）要刪掉，不然會和 Airflow 重複跑。
 
 開發時 `.env` 的 `COMPOSE_FILE` 把 `docker-compose.local.yml` 疊上來：程式碼直接掛進容器，api、web 存檔自動重載；改了任務的程式要重啟 worker：
 
@@ -146,11 +147,12 @@ wsl docker compose restart celery-crawl-twse celery-crawl-mops celery-crawl-finm
 | 資料 API | http://localhost:8001/docs |
 | Flower（worker、任務狀況；`.env` 的 `FLOWER_USER`／`FLOWER_PASSWORD` 登入） | http://localhost:5556 |
 | RabbitMQ 管理介面 | http://localhost:15673 |
+| Airflow（排程、每一步的狀態、手動觸發、回補） | http://localhost:8081 |
 
-只有網頁（8502）開給別台電腦（同一個網路的手機、筆電）；資料庫、RabbitMQ、Flower、資料 API 只開在這台電腦。網頁的容器不拿 `.env`（不連資料庫、不用金鑰）。
+只有網頁（8502）開給別台電腦（同一個網路的手機、筆電）；資料庫、RabbitMQ、Flower、Airflow、資料 API 只開在這台電腦。網頁的容器不拿 `.env`（不連資料庫、不用金鑰）。
 
 7 個 worker 各聽一個佇列（`crawl_twse`、`crawl_mops`、`crawl_finmind`、`crawl_news`、`transform`、`analyze`、`ai`），各自控制速度：打外部網站的一次做一個、做完等一下，只碰資料庫的同時做好幾個。
-log 在 `data/logs/`，每天一個檔、留 30 天：`daily-YYYY-MM-DD.log`（股價線）、`news-YYYY-MM-DD.log`（新聞線）、`crawl_twse-…`、`crawl_mops-…`、`crawl_finmind-…`、`crawl_news-…`、`transform-…`、`analyze-…`、`ai-…`（七個 worker）。每個任務每跑一次另外記一列在 `tw_stock.job_run`（任務歷史，永久保留）。
+worker 的 log 在 `data/logs/`，每天一個檔、留 30 天：`crawl_twse-…`、`crawl_mops-…`、`crawl_finmind-…`、`crawl_news-…`、`transform-…`、`analyze-…`、`ai-…`（七個 worker）；每一步（Airflow 的 task）的 log 在 Airflow 畫面上（`data/airflow/logs/`）。每個任務每跑一次另外記一列在 `tw_stock.job_run`（任務歷史，永久保留）。
 
 ### 本機（不用 Docker 跑程式，資料庫還是要有）
 
@@ -161,11 +163,10 @@ git clone https://github.com/hannahTai/G2-attention_stock_tracker-tw_stock.git
 cd G2-attention_stock_tracker-tw_stock
 cp .env.example .env   # 填入 PostgreSQL 連線資訊
 uv sync                # 安裝套件（依 uv.lock）
-uv run python main.py       # 股價線：建表、更新 VIEW（schema/*.sql 改過才做）→ 抓證交所 → 整理 → 算還差幾次
-uv run python main.py news  # 新聞線：抓重大訊息、新聞 → 整理 → AI 項目
+uv run python -m pipeline.steps analyze   # 只跑一步（今天；可加 --start、--end）；排程、整條線、回補在 Airflow
 ```
 
-回補一段期間：`uv run python main.py backfill --start 20260701`（兩條線都跑，先股價線；已經抓完整的跳過，加 `--refetch` 全部重抓）。AI 任務只有一個 worker、一次做一個，大量回補請挑沒有排程的時段跑，不然排程的新聞線要排在後面等。
+回補一段期間用 Airflow 的 `tw_stock_backfill`（兩條線都跑，先股價線；已經抓完整的跳過，勾 refetch 全部重抓）。AI 任務只有一個 worker、一次做一個，大量回補請挑沒有排程的時段跑，不然排程的新聞線要排在後面等。
 
 網站分兩個程式，開兩個終端機各跑一個（或直接執行 `scripts\run_web.bat`，兩個一起開；Docker Compose 已經在跑就不用，埠號會撞）：
 
@@ -174,7 +175,7 @@ uv run uvicorn api.main:app --reload --port 8001   # 1. 資料 API，文件 http
 uv run uvicorn dashboard.app:app --reload --port 8502   # 2. 網頁，打開 http://localhost:8502
 ```
 
-第一次要先跑過 `main.py`（建表、建 VIEW、算出至少一天）。
+第一次：`docker compose up` 時的 setup 會建表、建 VIEW；再跑一次股價線（Airflow 的 tw_stock_stock_line）算出至少一天。
 每一步單獨執行、排程設定見 [`docs/flow.md`](docs/flow.md)；任務和佇列見 [`docs/queues.md`](docs/queues.md)；資料表見 [`docs/tables.md`](docs/tables.md)；規則見 [`docs/rules.md`](docs/rules.md)；AI 項目見 [`docs/ai_plan.md`](docs/ai_plan.md)。
 
 ---

@@ -1,8 +1,8 @@
 """repository 層：只負責把資料存進 PostgreSQL、從 PostgreSQL 讀回來，不知道資料從哪個 API 來、被整理過什麼。
 
   連線、建表   get_engine()、create_database()、drop_database()、
-               create_tables()（schema/*.sql 改過才做、回補每次做）、ensure_tables()（producer 用）、
-               schema_hash()、applied_schema_hash()（比對雜湊值，見 main.py 的 refresh_schema）
+               create_tables()（schema/*.sql 改過才做：docker compose 的 setup）、
+               schema_hash()、applied_schema_hash()（比對雜湊值，見 pipeline/steps.py 的 schema_is_current）
   raw 表       寫：save_raw()、save_raw_record()（只新增、不修改）
                讀：read_raw()、read_raws()、list_raw_keys()、raw_fetched_times()（每個 raw_key 只看最新一份成功的）、
                    raw_keys_done()（成功或永久失敗的，不用再抓）
@@ -26,7 +26,6 @@ import datetime
 import functools
 import hashlib
 import json
-import re
 import urllib.parse
 
 import pandas as pd
@@ -113,8 +112,8 @@ def create_tables(database: str = DB_NAME) -> None:
     """建資料庫，再執行 schema/*.sql 建表。已經存在的表跳過，不刪任何表（欄位改了要自己 ALTER）；VIEW 每次重建。
 
     整個交易會鎖住很多表（建索引、COMMENT、DROP VIEW），所以只在 schema/*.sql 改過時跑
-    （main.py 比對 COMMENT ON SCHEMA 的雜湊值；回補、docker compose 的 setup 每次跑），
-    producer 只用 ensure_tables 確認有表。同一時間只讓一個執行（兩個同時 DROP、CREATE VIEW 會 deadlock）：
+    （資料線的每一步開始時比對 COMMENT ON SCHEMA 的雜湊值；docker compose 的 setup 跑這裡），
+    資料線的步驟只比對雜湊值、不建表。同一時間只讓一個執行（兩個同時 DROP、CREATE VIEW 會 deadlock）：
     交易一開始先拿 advisory lock，別人拿著就等，交易結束自動放掉。
     """
     create_database(database)
@@ -123,7 +122,7 @@ def create_tables(database: str = DB_NAME) -> None:
         conn.execute(sqlalchemy.text("SET LOCAL lock_timeout = '10min'"))
         conn.execute(sqlalchemy.text("SELECT pg_advisory_xact_lock(:key)"), {"key": SCHEMA_LOCK_KEY})
         run_sql_files(conn)
-        # 記下這次用的 schema/*.sql（雜湊值是 16 進位字串，直接放進 SQL 沒問題）：main.py 比對，改過才再建
+        # 記下這次用的 schema/*.sql（雜湊值是 16 進位字串，直接放進 SQL 沒問題）：每一步開始時比對，改過要先建
         conn.execute(sqlalchemy.text(f"COMMENT ON SCHEMA {SCHEMA} IS '{schema_hash()}'"))
 
 
@@ -140,35 +139,10 @@ def schema_hash() -> str:
 def applied_schema_hash() -> str | None:
     """資料庫上次建表、更新 VIEW 時用的 schema/*.sql 雜湊值（create_tables 記在 SCHEMA 的 COMMENT）。
     記在資料庫、不記在本機檔案：還原舊的備份、換一個資料庫，記的值跟著換，就會重建。
-    schema 還不存在，或還沒記過是 None。資料庫不存在就先建（全新安裝時 main.py 第一個查的就是這裡）；
+    schema 還不存在，或還沒記過是 None。資料庫不存在就先建（全新安裝時第一步查的就是這裡）；
     連不上這類錯誤照樣丟出來，不會當成 schema 改了去建表。"""
     create_database()
     return query_rows("SELECT obj_description(to_regnamespace(:schema), 'pg_namespace') AS h", {"schema": SCHEMA})[0].h
-
-
-@functools.cache
-def schema_objects() -> list[str]:
-    """schema/*.sql 會建的表、索引、VIEW 的名稱（CREATE TABLE／INDEX／VIEW 後面的名字，註解裡的不算）。"""
-    names = []
-    for sql_file in SQL_FILES:
-        code = "\n".join(line.split("--")[0] for line in sql_file.read_text(encoding="utf-8").splitlines())
-        names += re.findall(r"CREATE\s+(?:OR\s+REPLACE\s+)?(?:UNIQUE\s+)?(?:TABLE|INDEX|VIEW)\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)",
-                            code, re.IGNORECASE)
-    return names
-
-
-def ensure_tables(database: str = DB_NAME) -> None:
-    """schema/*.sql 的表、索引、VIEW 有缺（全新的資料庫、加了新的）才 create_tables；都在就只查一句，不鎖任何表。
-    producer 開始時用。新加的欄位、改了 VIEW 的內容查不出來（名字都在）：要跑一次 main.py 或 docker compose 的 setup。"""
-    try:
-        with get_engine(database).connect() as conn:
-            missing = conn.execute(sqlalchemy.text(
-                "SELECT name FROM unnest(CAST(:names AS text[])) AS name WHERE to_regclass(:schema || '.' || name) IS NULL"),
-                {"names": schema_objects(), "schema": SCHEMA}).scalars().all()
-    except sqlalchemy.exc.OperationalError:   # 資料庫還沒建（create_tables 會建）
-        missing = ["（資料庫）"]
-    if missing:
-        create_tables(database)
 
 
 # ---------- raw 表：寫（只新增、不修改）----------

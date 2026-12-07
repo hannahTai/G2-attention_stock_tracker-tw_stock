@@ -54,7 +54,7 @@ def pick_day(conn: sqlalchemy.Connection, requested: datetime.date | None) -> da
     day = queries.latest_trade_date(conn, requested)
     if day is None:
         if requested is None:
-            raise fastapi.HTTPException(status_code=404, detail="還沒有任何一天的資料，先跑 main.py")
+            raise fastapi.HTTPException(status_code=404, detail="還沒有任何一天的資料，先跑股價線")
         raise fastapi.HTTPException(status_code=404, detail=f"{requested} 以前沒有資料")
     return day
 
