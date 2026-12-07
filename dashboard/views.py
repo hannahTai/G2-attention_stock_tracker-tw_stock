@@ -549,11 +549,11 @@ def home_stock(c: dict) -> dict:
     """首頁報價牆上的一檔（c 是 wall_card 的結果）：只留 static/home.js 要畫的東西，放進網頁裡的 JSON 小一點。"""
     progress = c["progress"] and {"kept_cells": c["progress"]["kept_cells"],
                                   "label": c["progress"]["label"] + (UNCOUNTED_TODAY_TEXT if c["uncounted_today"] else "")}
-    price_text = c["close"] and " ".join(filter(None, [c["close"], c["change"] and c["change"]["text"]]))
     return {"id": c["stock_id"], "name": c["name"], "section": c["section"], "tone": c["tone"],
             "status": c["main_tag"], "headline": c["headline"]["text"], "progress": progress,
-            "facts": sorted(c["facts"] + c["more"] + ([("收盤", price_text)] if price_text else []),
+            "facts": sorted(c["facts"] + c["more"] + ([("收盤", c["close"])] if c["close"] else []),
                             key=lambda row: HOME_FACT_ORDER.get(row[0], len(HOME_FACT_ORDER))),
+            "close": c["close"], "change": c["close"] and c["change"],   # 收盤那列後面的漲跌（home.js 照 kind 上色：漲紅▲、跌綠▼）
             "tags": [t["text"] for t in c["tags"] if not t["main"]], "summary": c["summary"]}
 
 

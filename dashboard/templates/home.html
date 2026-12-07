@@ -15,16 +15,16 @@
 <div class="vignette" aria-hidden="true"></div>
 <div id="tbox" aria-hidden="true"><span class="a"></span><span class="b"></span><span class="c"></span><span class="d"></span><b id="tlabel" hidden></b></div>
 
-<div class="hudtop">
+<div class="topbar hudtop">
   {{ nav(current_view, day) }}
-  <span class="clock" data-clock></span>
+  <div class="topbar-right">{{ topbar_end(day) }}</div>
 </div>
 
 <section class="title" id="main">
   <button type="button" class="fold-btn" id="foldTitle" aria-expanded="true">收起</button>
   <h1>注意股，還差幾步？</h1>
   <p>點一檔被盯上的股票，看它還差幾次會被處置、哪天開始受限。</p>
-  <p class="asof">滾輪或拖曳可以捲動報價牆。<br>資料截至 <span class="mono">{{ roc(day) }}</span> 收盤，每個交易日收盤後更新{% if notice %}<br>{{ notice }}{% endif %}</p>
+  <p class="hint">滾輪或拖曳可以捲動報價牆。{% if notice %}<br>{{ notice }}{% endif %}</p>
   <div class="targets" aria-label="到卡片牆">
     {% for key, label, color in [("one", "聽牌", "amber"), ("soon", "即將處置", "orange"), ("punish", "處置中", "seal")] %}
     <a href="?view=wall&amp;tab={{ key }}&amp;date={{ ymd(day) }}" style="--c: var(--{{ color }})"><i></i>{{ label }} {{ counts[key] }}</a>

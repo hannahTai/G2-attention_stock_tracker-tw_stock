@@ -48,6 +48,15 @@ def test_css_is_served(web):
     assert css.status_code == 200 and "--seal" in css.text
 
 
+def test_every_page_has_the_theme_switch(web):
+    """深淺色：每頁在 <head> 同步載入 theme.js（不加 defer，畫面出來前就決定），標題列或首頁導覽列有切換鈕；嵌入的個股頁沒有標題列。"""
+    for url in ("/", "/?view=wall", "/?view=stats", "/?stock=2222"):
+        html = web.get(url).text
+        assert '<script src="/static/theme.js?v=' in html and 'class="theme-btn"' in html, url
+    assert 'class="theme-btn"' not in web.get("/?stock=2222&embed=1").text
+    assert 'data-theme="light"' in web.get("/static/style.css").text and web.get("/static/theme.js").status_code == 200
+
+
 def test_unknown_stock_shows_error_page(web):
     resp = web.get("/?stock=9999")
     assert resp.status_code == 404 and "11/20 沒有 9999 的資料" in resp.text
@@ -56,7 +65,7 @@ def test_unknown_stock_shows_error_page(web):
 def test_embedded_stock_error_has_no_header_or_back_link(web):
     """下方面板（embed=1）裡的個股頁出錯：錯誤頁也不畫標題列、「回總覽」，免得在面板裡又開一層網頁。"""
     page = web.get("/?stock=9999&embed=1").text
-    assert "11/20 沒有 9999 的資料" in page and 'class="top"' not in page and "回總覽" not in page
+    assert "11/20 沒有 9999 的資料" in page and 'class="topbar"' not in page and "回總覽" not in page
 
 
 def test_api_down_is_502(web, monkeypatch):

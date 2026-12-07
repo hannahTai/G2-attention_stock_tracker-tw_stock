@@ -12,3 +12,9 @@
   {% endfor %}
 </nav>
 {%- endmacro %}
+
+{# 導覽列最右邊：資料截至哪天（每一頁都看得到；窄螢幕只留日期），和深淺色切換鈕（按了由 static/theme.js 處理）：兩格並排（深色｜淺色），一塊底色滑到目前的那格（CSS 依 data-theme 換）；整顆按一下就切換，role=switch，開＝淺色 #}
+{% macro topbar_end(day=None) -%}
+{% if day %}<span class="asof">資料截至 <span class="mono">{{ roc(day) }}</span> 收盤<span class="upd">，每個交易日收盤後更新</span></span>{% endif %}
+<button type="button" class="theme-btn" role="switch" aria-checked="false" aria-label="淺色模式" title="切換深色／淺色"><span class="seg-thumb" aria-hidden="true"></span><span class="seg-opt seg-dark" aria-hidden="true">☾<span class="seg-txt"> 深色</span></span><span class="seg-opt seg-light" aria-hidden="true">☀<span class="seg-txt"> 淺色</span></span></button>
+{%- endmacro %}

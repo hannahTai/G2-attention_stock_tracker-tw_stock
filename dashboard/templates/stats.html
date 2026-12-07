@@ -16,8 +16,7 @@
 
 {% block header_right %}
 <div class="stats-head" id="stats-head">
-{# 交易日選單：和卡片牆一樣，只在開發時顯示（SHOW_DATE_PICKER） #}
-{% if show_date_picker %}
+{# 交易日選單：和卡片牆一樣 #}
 <details class="datepick">
   <summary>交易日 <span class="mono">{{ roc(day) }}</span></summary>
   <nav class="datepick-list" aria-label="交易日">
@@ -26,7 +25,6 @@
     {% endfor %}
   </nav>
 </details>
-{% endif %}
 </div>
 {% endblock %}
 
@@ -81,12 +79,13 @@
 {% else %}
 
 <section class="group group-history" id="history-group" aria-labelledby="history-title">
-  {# 分頁已經寫「歷史統計」：這裡只顯示期間（標題文字留給讀螢幕軟體） #}
-  <div class="group-head"><h2 class="group-title" id="history-title"><span class="sr-only">歷史統計，</span>
-      <span class="period">期間 <span class="mono">{{ md(history_start) }}</span>～<span class="mono">{{ md(day) }}</span></span></h2>
-    <nav class="seg" aria-label="歷史統計的期間">
-      {% for key, name in histories.items() %}<a href="?{{ stats_query(history=key) }}" data-swap="history-group page-nav stats-head" {% if key == history %}class="on" aria-current="true"{% endif %}>{{ name }}</a>{% endfor %}
-    </nav></div>
+  {# 期間的切換做成和卡片牆一樣的分頁（底線標目前那個），實際日期放在右邊；分頁已經寫「歷史統計」，標題文字留給讀螢幕軟體 #}
+  <div class="group-head tabbed">
+    <nav class="tabs plain" aria-label="歷史統計的期間">
+      {% for key, name in histories.items() %}<a href="?{{ stats_query(history=key) }}" data-swap="history-group page-nav stats-head" {% if key == history %}aria-current="page"{% endif %}>{{ name }}</a>{% endfor %}
+    </nav>
+    <h2 class="group-title" id="history-title"><span class="sr-only">歷史統計，</span>
+      <span class="period"><span class="k">統計區間</span><span class="mono">{{ md(history_start) }}</span><span class="dash" aria-hidden="true"></span><span class="sr-only">到</span><span class="mono">{{ md(day) }}</span></span></h2></div>
 
   <section class="block" aria-labelledby="attention-title">
     <div class="block-head"><h3 id="attention-title">每天有幾檔被列注意</h3>

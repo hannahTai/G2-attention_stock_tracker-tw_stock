@@ -9,7 +9,7 @@
   const STOCKS = DATA.stocks;
   const $ = id => document.getElementById(id);
   const css = getComputedStyle(document.documentElement);
-  const tones = new Map();   // 顏色固定（深色、不跟系統切換），每個變數讀一次就好，不必每格每幀都查
+  const tones = new Map();   // 每個變數讀一次就好，不必每格每幀都查；換深淺色（static/theme.js 發 themechange）時清掉重讀
   const tone = t => { if (!tones.has(t)) { const v = css.getPropertyValue('--' + t).trim(); if (!v) return v; tones.set(t, v); } return tones.get(t); };
   const toneOf = s => s.tone || 'faint';   // 「其他」用灰色（藍色是連結）
   const stockHref = s => `?stock=${encodeURIComponent(s.id)}&date=${DATA.day}&from=home`;   // from=home：個股頁的返回連結回首頁
@@ -20,9 +20,6 @@
   const gx = g.getContext('2d'), img = gx.createImageData(160, 160);
   for (let i = 0; i < img.data.length; i += 4) { const v = Math.random() * 255; img.data[i] = img.data[i + 1] = img.data[i + 2] = v; img.data[i + 3] = 255; }
   gx.putImageData(img, 0, 0); $('grain').style.backgroundImage = `url(${g.toDataURL()})`;
-  const fmt = new Intl.DateTimeFormat('zh-TW', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Taipei' });   // 臺灣時間，不管瀏覽器在哪個時區
-  const tick = () => { const p = Object.fromEntries(fmt.formatToParts(new Date()).map(x => [x.type, x.value])); document.querySelectorAll('[data-clock]').forEach(n => { n.textContent = `${Number(p.year) - 1911}/${p.month}/${p.day} ${p.hour}:${p.minute}`; }); };
-  tick(); setInterval(tick, 10000);
 
   // 報價牆
   const cv = $('feed'), ctx = cv.getContext('2d');
@@ -50,12 +47,17 @@
     cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const vis = Math.max(3, Math.round(W / 170)); cw = W / vis; cols = vis + 2; ch = W < 720 ? 84 : 96;   // 左右各多畫一欄，浮動時邊緣不會露空
     rows = Math.max(Math.ceil(H / ch) + 2, Math.ceil(STOCKS.length / (cols - 2)) + 2); build();
-    // 滾動亮帶：漸層只建一次（從 0 到 120px），每幀用 translate 移到該在的位置
+    makeSweep();
+  }
+  // 滾動亮帶：漸層從 0 到 120px，每幀用 translate 移到該在的位置；換大小、換深淺色時重建
+  function makeSweep() {
     sweep = ctx.createLinearGradient(0, 0, 0, 120);
-    sweep.addColorStop(0, 'rgba(255,255,255,0)'); sweep.addColorStop(.5, 'rgba(255,255,255,.05)'); sweep.addColorStop(1, 'rgba(255,255,255,0)');
+    const rgb = tone('deco-sweep');
+    sweep.addColorStop(0, `rgba(${rgb}, 0)`); sweep.addColorStop(.5, `rgba(${rgb}, .05)`); sweep.addColorStop(1, `rgba(${rgb}, 0)`);
   }
   layout();
   // 重排後格子是新的物件：鎖定的那檔換成新格子（同一檔股票），閃框清掉，免得框到舊位置
+  addEventListener('themechange', () => { tones.clear(); makeSweep(); });
   addEventListener('resize', () => { layout(); pings = []; if (locked) locked = stockCells.find(c => c.stock === locked.stock) || null; });
 
   let offset = 0;
@@ -76,10 +78,16 @@
         ctx.font = '600 19px "IBM Plex Mono", Consolas, monospace'; ctx.fillStyle = tone('ink'); ctx.fillText(s.id, px, py);
         ctx.font = '500 13px "Noto Sans TC", sans-serif'; ctx.fillStyle = tone('muted'); ctx.fillText(s.name, px, py + 22);
         ctx.font = '700 12px "Noto Sans TC", sans-serif'; ctx.fillStyle = c; ctx.fillText('● ' + (s.status || s.headline), px, py + 42);
+        if (s.close) {   // 右上角：收盤價，下面漲跌（漲紅▲、跌綠▼，平盤灰）
+          const rx = R.x + R.w - 12; ctx.textAlign = 'right';
+          ctx.font = '500 14px "IBM Plex Mono", Consolas, monospace'; ctx.fillStyle = tone('ink'); ctx.fillText(s.close, rx, py - 2);
+          if (s.change) { ctx.font = '600 12px "IBM Plex Mono", Consolas, monospace'; ctx.fillStyle = tone({ up: 'up', down: 'down' }[s.change.kind] || 'faint'); ctx.fillText(s.change.text, rx, py + 18); }
+          ctx.textAlign = 'left';
+        }
       } else {
         const fl = ((t / 900 + cell.flick * 10) % 10) < .08;
-        ctx.font = '500 17px "IBM Plex Mono", Consolas, monospace'; ctx.fillStyle = fl ? '#5b6a7d' : '#3a4757'; ctx.fillText(cell.code, px, py);
-        ctx.fillStyle = '#212c39';
+        ctx.font = '500 17px "IBM Plex Mono", Consolas, monospace'; ctx.fillStyle = tone(fl ? 'deco-hi' : 'deco'); ctx.fillText(cell.code, px, py);
+        ctx.fillStyle = tone('deco-bar');
         cell.bars.forEach((b, k) => { const v = b + .25 * Math.sin(t / 380 + cell.flick * 40 + k); const bh = 4 + Math.max(0, Math.min(1, v)) * 16; ctx.fillRect(px + k * 9, R.y + R.h - 14 - bh, 5, bh); });
       }
     }
@@ -150,7 +158,8 @@
     $('pPill').textContent = s.status; $('pPill').hidden = !s.status;
     $('pLead').textContent = s.headline;
     $('pProg').innerHTML = s.progress ? `<span class="bar">${s.progress.kept_cells.map(on => `<i class="${on ? 'on' : ''}"></i>`).join('')}</span><span>${esc(s.progress.label)}</span>` : '';
-    $('pFacts').innerHTML = s.facts.map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('');
+    const chg = s.change ? ` <span class="chg ${esc(s.change.kind)} mono">${esc(s.change.text)}</span>` : '';   // 收盤價後面的漲跌，顏色同卡片牆
+    $('pFacts').innerHTML = s.facts.map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}${a === '收盤' ? chg : ''}</dd>`).join('');
     $('pTags').innerHTML = s.tags.map(t => `<span>${esc(t)}</span>`).join(''); $('pTags').hidden = !s.tags.length;
     $('pSum').textContent = s.summary; $('pSum').hidden = !s.summary;
     $('pGo').href = stockHref(s);

@@ -1,38 +1,39 @@
 {# 每一頁的外框（整頁的 HTML）。換頁都用網址參數（?date=、?tab=、?only=、?stock=、?view=wall、?view=stats；沒有 view 是首頁），app.py 讀網址決定畫哪一頁。
    JavaScript 只做加分的事，沒有它每頁照樣能用：統計頁切換（static/stats.js）、卡片牆從下方拉出個股頁（static/sheet.js）；首頁的報價牆（static/home.js）沒有它只剩主標和連結。交易日選單用 <details> 做成下拉清單、搜尋框是一般的表單。
-   右上角放各頁自己的東西（header_right）：總覽是交易日選單和搜尋框，個股頁沒有。
-   首頁（home.html）不用標題列、頁尾：換掉 page 整塊，自己排；body_attrs、viewport、extra_head 給它加 class、全螢幕和自己的 CSS。
+   最上面一條固定的導覽列（和首頁同一條）：左邊分頁，右邊各頁自己的東西（header_right：總覽、統計頁是交易日選單和搜尋框，個股頁沒有）、資料截至哪天、深淺色切換。網站名稱只在首頁顯示，其他頁直接從內容開始。
+   首頁（home.html）不用這一頁的版面、頁尾：換掉 page 整塊，自己排；body_attrs、viewport、extra_head 給它加 class、全螢幕和自己的 CSS。
    lang：讀螢幕軟體用中文唸；跳到主要內容：鍵盤使用者不用每頁都先跳過標題、交易日選單 #}
-{% from "_nav.html" import nav %}
+{% from "_nav.html" import nav, topbar_end %}
 <!doctype html>
 <html lang="zh-Hant-TW">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1{% block viewport %}{% endblock %}">
-  <meta name="color-scheme" content="dark">
+  <meta name="color-scheme" content="dark light">
   <meta name="theme-color" content="#0b1016">
   <title>{% block title %}注意股，還差幾步？{% endblock %}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="{{ fonts }}">
   <link rel="stylesheet" href="/static/style.css?v={{ static_version['style.css'] }}">
+  <script src="/static/theme.js?v={{ static_version['theme.js'] }}"></script>{# 深淺色：畫面出來以前決定，不加 defer；放在 style.css 後面才讀得到 --bg #}
   {% block extra_head %}{% endblock %}
 </head>
 <body{% block body_attrs %}{% if embed %} class="embed"{% endif %}{% endblock %}>
 {% block page %}
+{% if not embed %}
+<a class="skip" href="#main">跳到主要內容</a>
+<div class="topbar">
+  {{ nav(current_view, day, part, stats_query) }}
+  <div class="topbar-right">
+    {% block header_right %}{% endblock %}
+    {{ topbar_end(day) }}
+  </div>
+</div>
+{% endif %}
 <div class="wrap">
   {% if not embed %}
-  <a class="skip" href="#main">跳到主要內容</a>
-  <header class="top">
-    <div>
-      <h1><a href="?{% if day %}date={{ ymd(day) }}{% endif %}">注意股，還差幾步？</a></h1>
-      <p class="sub">上市注意股離處置還差幾次、什麼時候處置和出關{% if day %}・資料截至 <span class="mono">{{ roc(day) }}</span> 收盤{% endif %}</p>
-    </div>
-    <div class="top-right">
-      {{ nav(current_view, day, part, stats_query) }}
-      {% block header_right %}{% endblock %}
-    </div>
-  </header>
+  <h1 class="sr-only">注意股，還差幾步？</h1>{# 標題只給讀螢幕軟體；看得到的在首頁；資料日期看導覽列的交易日選單 #}
   {% endif %}
 
   <main id="main">

@@ -101,11 +101,8 @@ def test_non_trading_day_shows_a_notice():
     assert "11/21 不是交易日或還沒有資料，改顯示 11/20" in overview(requested=datetime.date(2026, 11, 21))
 
 
-def test_date_menu_only_in_development(monkeypatch):
-    """交易日選單：上線的網站不顯示（預設）；開發時（SHOW_DATE_PICKER）顯示，連結用 20261120 的寫法。"""
-    monkeypatch.setitem(render.ENV.globals, "show_date_picker", False)   # 不看 .env 的設定
-    assert 'class="datepick"' not in overview()
-    monkeypatch.setitem(render.ENV.globals, "show_date_picker", True)
+def test_date_menu_always_shown():
+    """交易日選單一直顯示（也是看資料是哪一天的地方），連結用 20261120 的寫法。"""
     assert '<a href="?view=wall&amp;date=20261120" aria-current="date">' in overview()
 
 
@@ -156,7 +153,7 @@ def test_back_link_keeps_the_date():
 
 def test_error_page():
     page = render.error_html("11/20 沒有 9999 的資料")
-    assert "11/20 沒有 9999 的資料" in page and 'href="?"' in page
+    assert "11/20 沒有 9999 的資料" in page and '<a href="/"' in page   # 導覽列的首頁連結（標題不再是連結）
 
 
 def test_page_links_fonts_and_css():
@@ -426,8 +423,8 @@ def test_stock_hero_has_tags_bar_and_close():
 def test_embedded_stock_page_has_no_header_or_back_link():
     """從卡片牆的下方面板打開（embed）：不畫標題列、頁尾、回總覽。"""
     page = render.stock_html(stock_detail(card_of("2222")), embed=True)
-    assert 'class="top"' not in page and "回總覽" not in page and 'class="foot"' not in page
-    assert 'class="top"' in render.stock_html(stock_detail(card_of("2222")))
+    assert 'class="topbar"' not in page and "回總覽" not in page and 'class="foot"' not in page
+    assert 'class="topbar"' in render.stock_html(stock_detail(card_of("2222")))
 
 def test_card_shows_change_next_to_close():
     """收盤價旁邊寫漲跌幅：漲紅（up）、跌綠（down）；沒有漲跌幅就只寫收盤價。"""
@@ -468,7 +465,7 @@ def test_stats_page_links_go_to_the_right_places():
     assert "tab=leave_tomorrow" not in future   # 明日出關在出關日程的第一列，不另外一格
     assert 'href="?view=stats&amp;date=20261120&amp;part=history"' in page   # 近 30 個交易日、每週是預設，不寫
     assert 'href="?view=stats&amp;date=20261120&amp;part=history&amp;history=60&amp;period=day"' in page
-    assert 'class="on" aria-current="true">近 60 個交易日' in page and 'class="on" aria-current="true">每週' in page
+    assert 'aria-current="page">近 60 個交易日' in page and 'class="on" aria-current="true">每週' in page
     assert "日</a>" not in future.split('id="release-title"')[1].split("</section>")[0]   # 出關日程沒有 2／3／5 日的切換
 
 

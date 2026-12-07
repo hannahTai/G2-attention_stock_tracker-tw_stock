@@ -15,7 +15,6 @@ import urllib.parse
 
 import jinja2
 
-from common.config import SHOW_DATE_PICKER
 from dashboard import views
 
 HERE = pathlib.Path(__file__).parent
@@ -53,7 +52,7 @@ def ymd(day: datetime.date) -> str:
 
 # static_version：static/ 每個檔的修改時間，接在網址後面（?v=…），改了瀏覽器才會重抓；各檔分開算，只改一個只重抓那一個。
 # 啟動時算一次就好：改 CSS、JS 時 uvicorn --reload 會重啟（--reload-include *.css、*.js），雲端只有換 image 才會變
-ENV.globals.update(md=views.md, roc=views.roc, ymd=ymd, fonts=FONTS, show_date_picker=SHOW_DATE_PICKER,
+ENV.globals.update(md=views.md, roc=views.roc, ymd=ymd, fonts=FONTS,
                    uncounted_today_text=views.UNCOUNTED_TODAY_TEXT,
                    static_version={p.name: int(p.stat().st_mtime) for p in (HERE / "static").iterdir() if p.is_file()})
 
