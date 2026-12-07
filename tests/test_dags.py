@@ -1,7 +1,9 @@
-"""dags/：Airflow 讀得進來、每條線的步驟和順序對。沒裝 Airflow 就跳過（專案的環境不裝 Airflow；CI 另外一個 job 裝了跑）。
+"""dags/：Airflow 讀得進來、每條線的步驟和順序對。沒裝 Airflow 就跳過（專案的環境不裝 Airflow）。
 
     uv run pytest tests/test_dags.py      # 本機沒裝 Airflow：跳過
-CI 的 dags job：在只有 Airflow 的環境跑 python -m pytest tests/test_dags.py --noconftest（不 import 專案的程式）。
+在 Airflow 的 image 裡跑（不 import 專案的程式）：
+    docker compose exec airflow-scheduler sh -c "uv pip install -q --python /opt/airflow-venv/bin/python pytest
+        && python -m pytest tests/test_dags.py --noconftest"
 """
 import pathlib
 import sys

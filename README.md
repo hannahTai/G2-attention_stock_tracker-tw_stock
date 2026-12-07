@@ -45,7 +45,7 @@ Source → Ingest → Storage → Process → Serve → Observe
 | Storage | PostgreSQL 三層：`raw_*`（API 原文）→ `stage_*`（清理後）→ `app_*`（引擎結果），另外 `ai_*`（AI 結果、LLM 呼叫紀錄）；之後 Cloud SQL、BigQuery |
 | Process | pandas：`transform/` 整理（raw → stage）、`analyze/` 規則引擎——依要點第六條算離處置還差幾次（stage → app）；`ai/` Claude API——公告分類、新聞摘要、卡片 AI 摘要（結構化輸出），新聞 RAG（本機 bge-m3 轉向量，pgvector 檢索） |
 | Serve | FastAPI 資料 API（只讀 `app_*` 表和 VIEW，回 JSON）＋ 網頁（FastAPI＋Jinja2 範本，首頁、卡片牆、個股頁、統計頁，只打 API、不連資料庫） |
-| Observe | `data/logs/`、任務歷史 `tw_stock.job_run`、每天的檢查（資料線、網站、備份，有問題跳 Windows 通知）、AI 品質報表、回測（真實處置 75 筆全部算到，條件也都對上）；GitHub Actions 跑 CI（ruff、全部測試） |
+| Observe | `data/logs/`、任務歷史 `tw_stock.job_run`、每天的檢查（資料線、網站、備份，有問題跳 Windows 通知）、AI 品質報表、回測（真實處置 75 筆全部算到，條件也都對上） |
 
 順序是 ELT：原文先存進 raw，再清理、計算；規則改了可以從 raw 重算，不必重抓。每天只處理當天的資料。
 

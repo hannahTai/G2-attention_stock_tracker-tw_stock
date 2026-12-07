@@ -176,7 +176,7 @@ uv run python scripts/check_backup.py                   # 備份還原到另一�
 
 改了 `schema/` 的欄位：程式不會刪表重建；已經存在的表要加欄位，在 schema 裡寫 `ALTER TABLE … ADD COLUMN IF NOT EXISTS`（例如 `schema/ai.sql` 的 `ai_card_summary.announcement_count`），其他改法要自己下 `ALTER TABLE`。
 
-push 到 GitHub 時，CI（`.github/workflows/ci.yml`）自動跑 ruff 和全部測試（另外開一個用完就丟的 PostgreSQL 跑整合測試），另一個 job 裝 Airflow 讀一次 `dags/`、檢查每條線的步驟和順序（`tests/test_dags.py`），結果在 GitHub 的 Actions 頁。
+改完程式在本機跑 `uv run ruff check .` 和 `uv run pytest`；DAG 的檢查（`tests/test_dags.py`）要在裝了 Airflow 的 image 裡跑：`docker compose exec airflow-scheduler sh -c "uv pip install -q --python /opt/airflow-venv/bin/python pytest && python -m pytest tests/test_dags.py --noconftest"`。
 
 ## 備份
 
