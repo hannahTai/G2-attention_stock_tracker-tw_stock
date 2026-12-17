@@ -12,7 +12,7 @@
 #   網頁      http://localhost:8502
 #   資料 API  http://localhost:8001/docs
 #   Flower    http://localhost:5556     看 worker、任務的執行狀況
-#   Airflow   http://localhost:8081     排程、每一步的狀態、手動觸發（帳號 admin，密碼在 data/airflow/auth/passwords.json）
+#   Airflow   http://localhost:8081     排程、每一步的狀態、手動觸發（帳號 admin，密碼是 .env 的 AIRFLOW_PASSWORD）
 #   RabbitMQ  http://localhost:15673    管理介面（帳密 .env 的 RABBITMQ_USER／RABBITMQ_PASSWORD）
 #   資料庫    localhost:5432
 # RabbitMQ、Flower、Airflow 的埠號故意不用預設的 5672、15672、5555、8080：課程的容器已經佔用了。
@@ -94,7 +94,8 @@ x-airflow: &airflow
     AIRFLOW__CORE__DEFAULT_TIMEZONE: Asia/Taipei
     AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-apiserver:8080/execution/
     AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: admin:admin
-    AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE: /opt/airflow/auth/passwords.json
+    AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE: /opt/airflow/auth/passwords.json   # airflow-init 每次啟動用 AIRFLOW_PASSWORD 寫
+    AIRFLOW_PASSWORD: ${AIRFLOW_PASSWORD:?.env 要設 AIRFLOW_PASSWORD（Airflow 畫面 admin 的密碼）}
     AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:?.env 要設 AIRFLOW_JWT_SECRET（隨便一串夠長的亂碼）}
     # 帳號密碼不放進網址（密碼有 @、: 這類字元網址會讀錯），用 PostgreSQL 的環境變數 PGUSER、PGPASSWORD 給
     AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://db:5432/airflow
@@ -228,7 +229,7 @@ services:
   # ---------- Airflow（排程、流程控制；DAG 見 dags/）----------
   # 每一步是一個 task：DockerOperator 起專案 image 的臨時容器跑 python -m pipeline.steps，送一批任務給上面的 Celery worker、等做完。
   # LocalExecutor：task 由 airflow-scheduler 起臨時容器跑（它複製連線設定給臨時容器）；Airflow 自己的資料存在同一個 PostgreSQL 的 airflow 資料庫。
-  # 登入：SimpleAuthManager，帳號 admin；第一次啟動產生的密碼寫在本機的 data/airflow/auth/passwords.json
+  # 登入：SimpleAuthManager，帳號 admin，密碼是 .env 的 AIRFLOW_PASSWORD（airflow-init 每次啟動寫進 data/airflow/auth/passwords.json）
   airflow-init:
     <<: *airflow
     command: ["sh", "/app/scripts/airflow_init.sh"]

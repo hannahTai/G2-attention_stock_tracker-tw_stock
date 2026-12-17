@@ -132,7 +132,7 @@ cp .env.example .env                                # 填入密碼（資料庫�
 wsl docker compose up -d --build --remove-orphans       # 啟動（第一次會建表；--remove-orphans 順便刪掉 compose 檔已經拿掉的服務，例如舊的 producer）
 ```
 
-排程開始自動跑：打開 Airflow（http://localhost:8081，帳號 `admin`，密碼在 `data/airflow/auth/passwords.json`），`tw_stock_stock_line`、`tw_stock_news_line` 右上角 Trigger 可以手動跑一次；回補用 `tw_stock_backfill`（表單填期間）；改了 `schema/*.sql` 先跑 `wsl docker compose run --rm setup`（建表、更新 VIEW；沒跑的話每一步都會失敗、不寫）。
+排程開始自動跑：打開 Airflow（http://localhost:8081，帳號 `admin`，密碼是 `.env` 的 `AIRFLOW_PASSWORD`），`tw_stock_stock_line`、`tw_stock_news_line` 右上角 Trigger 可以手動跑一次；回補用 `tw_stock_backfill`（表單填期間）；改了 `schema/*.sql` 先跑 `wsl docker compose run --rm setup`（建表、更新 VIEW；沒跑的話每一步都會失敗、不寫）。
 以前用 Windows 工作排程器跑的（`G2-attention_stock_tracker-daily`、`-news`、`-backup`、`-check`）要刪掉，不然會和 Airflow 重複跑。
 
 開發時 `.env` 的 `COMPOSE_FILE` 把 `docker-compose.local.yml` 疊上來：程式碼直接掛進容器，api、web 存檔自動重載；改了任務的程式要重啟 worker：

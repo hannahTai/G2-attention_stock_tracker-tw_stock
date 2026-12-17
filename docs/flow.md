@@ -203,5 +203,5 @@ gzip -dc data/backup/tw_stock_20261114_233000.sql.gz | wsl docker exec -i postgr
 - 時間都是台灣時間；Airflow 跑在 docker compose 裡（`airflow-apiserver`、`airflow-scheduler`、`airflow-dag-processor`），電腦關機或 WSL 停掉時不會跑；Airflow 再啟動時只補最近錯過的那一輪（`catchup=False`），更早錯過的不補，要補就跑 `tw_stock_backfill`（每天的檢查會報上一個交易日沒有結果）。被股價線觸發的那次新聞線處理今天：手動重跑過去某天的股價線，不會順便補那天的新聞，要補用 `tw_stock_backfill`。
 - 每一步的 log 在 Airflow 畫面上（檔案在 `data/airflow/logs/`）；永久的紀錄是 `tw_stock.job_run`。
 - 每天的檢查（`scripts/check_health.py`）看：今天是交易日（週六的補行交易日也算）、過了 22:50，規則引擎就要有今天的結果（`app_progress`），上一個交易日也要有；新聞線最近 4 小時內有成功抓到新聞清單（每一輪都會重抓當天的清單，太久沒有＝新聞線沒在跑：Airflow 停了、一直失敗、FinMind 的 token 過期；不看新聞網頁有沒有失敗，新聞網站常擋，會天天誤報）；資料 API 的 `/health`、網頁打得開；最新的備份在 1.5 天內。有問題結束代碼 1：`tw_stock_health_check` 那個 task 變紅。
-- 手動跑一次：DAG 右上角的 Trigger。登入帳號 `admin`，密碼在 `data/airflow/auth/passwords.json`（第一次啟動時產生）。
+- 手動跑一次：DAG 右上角的 Trigger。登入帳號 `admin`，密碼是 `.env` 的 `AIRFLOW_PASSWORD`。
 - 以前的 Windows 工作排程器（`G2-attention_stock_tracker-daily`、`-news`、`-backup`、`-check`）要停用或刪掉，不然會和 Airflow 重複跑：`Unregister-ScheduledTask -TaskName G2-attention_stock_tracker-daily -Confirm:$false`（四個都做）。
