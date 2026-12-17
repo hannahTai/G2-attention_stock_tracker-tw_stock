@@ -45,7 +45,7 @@ def parse_date(text: str | None) -> datetime.date | None:
 
 
 def is_embed(params) -> bool:
-    """下方面板（iframe）裡的個股頁（?stock=…&embed=1）：個股頁、錯誤頁都不畫標題列、頁尾和「回總覽」。"""
+    """下方面板（iframe）裡的個股頁（?stock=…&embed=1）：個股頁、錯誤頁都不畫標題列、頁尾和「回卡片牆」。"""
     return bool(params.get("stock")) and params.get("embed") == "1" and params.get("view") not in ("stats", "home")
 
 
@@ -79,8 +79,8 @@ def page_html(params) -> tuple[str, int]:
         stock_id = params.get("stock")
         if stock_id and params.get("view") != "home":
             back_params = {key: params.get(key, "") for key in ("tab", "only", "q")}   # 從哪個分頁、篩選、搜尋點進來的
-            from_home = params.get("from") == "home"   # 從首頁點進來：返回連結回首頁
-            return render.stock_html(client.stock(stock_id, requested), requested, back_params, embed, from_home), 200
+            source = params.get("from", "")   # 從首頁（home）、未來幾日（stats）點進來：返回連結回那裡
+            return render.stock_html(client.stock(stock_id, requested), requested, back_params, embed, source), 200
         if not is_wall(params):
             return render.home_html(client.cards(requested), client.dates(), requested), 200
         return render.overview_html(client.cards(requested), client.dates(), requested,

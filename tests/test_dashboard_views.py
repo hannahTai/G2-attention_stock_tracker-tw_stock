@@ -29,6 +29,8 @@ def test_all_tab_is_not_grouped_but_follows_the_stages():
 def test_only_filter_counts_and_filtering():
     page = views.overview([dict(c) for c in CARDS])
     assert page["filter_counts"]["listed"] == 3 and "leave_tomorrow" not in page["filter_counts"]   # 明日出關是分頁，不是篩選
+    assert (page["filter_counts"]["round1"], page["filter_counts"]["round2"]) == (0, 1)   # 丙公司當日在第二次處置；丁公司 11/23 才開始
+    assert section_names(views.overview([dict(c) for c in CARDS], only="round2"), "cards") == ["丙公司"]
     filtered = views.overview([dict(c) for c in CARDS], only="listed")
     assert section_names(filtered, "cards") == ["丁公司", "乙公司"] and section_names(filtered, "two") == ["甲公司"]
     old_url = views.overview([dict(c) for c in CARDS], only="leave_tomorrow")   # 舊網址：換成明日出關分頁
@@ -133,28 +135,33 @@ def test_stats_tomorrow_limits_and_releases_come_from_the_cards():
     """下一個交易日 11/23：丁公司開始處置、丙公司恢復正常交易；3 天內出關只有丙公司（丁公司 11/30 才出關）。"""
     page = views.stats_page([dict(c) for c in CARDS], stats_response())
     assert page["next_day"] == datetime.date(2026, 11, 23)
-    assert [(t["label"], t["count"], t["tab"]) for t in page["tomorrow"]] == [
-        ("聽牌", 1, "one"), ("即將處置", 1, "soon"), ("處置中", 0, "punish")]
+    assert [(t["label"], t["count"], [s["id"] for s in t["stocks"]]) for t in page["tomorrow"]] == [
+        ("處置中", 0, []), ("即將處置", 1, ["4444"]), ("聽牌", 1, ["2222"])]
     assert [r["count"] for r in page["releases"]] == [1, 0, 0, 0, 0]   # 固定看 5 個交易日
 
 
 def test_stats_numbers_for_the_insights():
-    """平均、延長成 7 天的次數、款次比例、產業只列 20 家以上。"""
+    """漏斗、聽牌之後被處置幾成、處置後的漲跌（和大盤比）、原因、產業、本週新增處置：都從 API 的數字算。"""
     page = views.stats_page([dict(c) for c in CARDS], stats_response())
-    assert (page["listed_avg"], page["clause13_avg"]) == (18.0, 3.0)
-    assert (page["punish_ended"], page["punish_extended"], page["extended_days"]) == (12, 3, 7)
-    assert page["punish_avg"] == 18 / 16   # 8/03～11/16 共 16 週：12、0、6，其他沒處置的週補 0（連到 11/20 那週）
-    assert page["clauses"]["top"]["no"] == 1
-    assert [r["name"] for r in page["industries"]["rows"]] == ["玻璃陶瓷", "電子零組件業", "半導體業"]   # 全部列，家數少的也列
-    assert page["industries"]["overall"] == 29   # 全體（含玻璃陶瓷）：60／205
-    assert sum(s["pct"] for s in page["industry_share"]["slices"]) == 100   # 組成圓餅加起來剛好 100%
+    assert [(c["label"], c["value"]) for c in page["funnel"]] == [
+        ("被列為注意股", 30), ("聽牌過", 8), ("被處置", 5), ("30 個交易日內第二次處置", 1)]
+    assert page["one_outcome"]["rate"] == 40 and page["one_outcome"]["few"]   # 4／10 次，不到 20 次
+    o = page["outcomes"]
+    assert (o["during"]["median"], o["during"]["n"], o["after"]["n"], o["excluded"]) == ("−8.5%", 2, 1, 1)
+    assert o["versus"]["n"] == 2   # 和大盤比：股價、指數都有的兩次
+    assert o["during"]["lean"] == "漲跌差不多" and o["after"]["lean"] == "多半上漲"   # 一句結論的說法
+    c = page["clauses"]
+    assert (c["first"]["no"], c["first"]["count"], c["total"], c["all"]) == (1, 4, 5, 6)   # all＝期間內公布的處置 6 次
+    assert [r["no"] for r in c["top"]] == [1, 2, 3, 4] and [r["no"] for r in c["rest"]] == [6]   # 0 次的不列進「其他」
+    assert c["top_path"]["key"] == "streak3"
+    assert page["punish_now"] == 0 and page["punish_avg"] == 18 / 16   # 11/16 那週沒有新增；8/03～11/16 共 16 週
 
 
 def test_stats_page_without_next_trading_days_does_not_break():
     stats = {**stats_response(), "next_trading_days": [], "daily": [], "new_punish": []}
     page = views.stats_page([dict(c) for c in CARDS], stats)
     assert page["next_day"] is None and [t["count"] for t in page["tomorrow"]] == [0, 0, 0]
-    assert page["clause13_avg"] is None and page["punish_avg"] == 0   # 沒有處置的週也算，平均 0
+    assert page["punish_now"] == 0 and page["punish_avg"] == 0   # 沒有處置的週也算，平均 0
 
 
 def test_one_step_card_warns_when_next_punishment_is_the_second():
@@ -164,11 +171,22 @@ def test_one_step_card_warns_when_next_punishment_is_the_second():
     assert "再處置為第二次" not in [t["text"] for t in views.tags(make_card("7777", "庚公司", steps_left=1))]
 
 
-def test_industry_share_folds_the_rest_into_other():
-    """組成圓餅：家數多的前 4 個產業各一塊，其他合成「其他」放最後；百分比加起來剛好 100。"""
-    rows = [{"industry_code": code, "companies": 50, "listed": n} for code, n in
-            (("28", 30), ("24", 20), ("26", 10), ("27", 5), ("25", 3), ("05", 2))]
-    share = views.industry_share(rows)
-    assert share["slices"][-1]["name"] == "其他" and share["slices"][-1]["listed"] == 5 and share["slices"][-1]["other"]
-    assert len(share["slices"]) == 5 and sum(s["pct"] for s in share["slices"]) == 100 and share["total"] == 70
-    assert views.industry_share([]) == {"total": 0, "slices": []}
+def test_manual_matching_is_not_counted_as_second_punishment():
+    """人工管制撮合不是第二次處置：只看篩選不放進第一次／第二次，處置紀錄的摘要照寫原文。"""
+    day = datetime.date(2026, 11, 20)
+    card = {"trade_date": day, "period_start": day, "period_end": datetime.date(2026, 11, 26), "measure_type": "人工管制撮合"}
+    assert views.filters_of(card) == set()
+    assert views.filters_of({**card, "measure_type": "第二次處置"}) == {"round2"}
+
+
+def test_clause_block_without_any_clause_does_not_claim_zero():
+    """查得到處置、卻查不到任何一款（資料缺）：不寫「0 次是因為…」。"""
+    page = views.clause_rows({"total": 3, "by_clause": [], "paths": []})
+    assert page["first"] is None and page["top_path"] is None
+
+
+def test_funnel_bar_never_overflows():
+    """聽牌過可能比被列注意多（期間開始前被列、期間內才聽牌）：長條最多畫滿那一格。"""
+    cells = views.funnel({"listed_stocks": 10, "one_stocks": 12, "punished_stocks": 3, "second_stocks": 1})
+    assert max(c["width"] for c in cells) == 100.0
+

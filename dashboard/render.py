@@ -7,7 +7,7 @@
   error_html()     錯誤頁
 
 連結都是網址參數（?date=20261120&tab=one、?stock=1795&date=20261120），app.py 讀網址決定畫哪一頁。
-back_query：總覽目前的分頁、只看、搜尋（tab、only、q）寫成的查詢字串。點卡片進個股頁時帶著，個股頁的「回總覽」才回到同一個地方。
+back_query：總覽目前的分頁、只看、搜尋（tab、only、q）寫成的查詢字串。點卡片進個股頁時帶著，個股頁的「回卡片牆」才回到同一個地方。
 """
 import datetime
 import pathlib
@@ -79,7 +79,7 @@ def view_query(params: dict, wall: bool = True) -> str:
     >>> view_query({"date": "20261120", "tab": "all", "only": "", "q": "246"})
     'view=wall&date=20261120&q=246'
 
-    wall=False 不加 view=wall：點列進個股頁時帶著的參數（個股頁的「回總覽」再加回來）。
+    wall=False 不加 view=wall：點列進個股頁時帶著的參數（個股頁的「回卡片牆」再加回來）。
     """
     kept = {k: v for k, v in params.items() if v and not (k == "tab" and v == "all")}
     return urllib.parse.urlencode({"view": "wall", **kept} if wall else kept)
@@ -116,14 +116,16 @@ def home_html(data: dict, dates: list[datetime.date], requested: datetime.date |
 
 
 def stock_html(detail: dict, requested: datetime.date | None = None, back_params: dict | None = None, embed: bool = False,
-               from_home: bool = False) -> str:
-    """個股頁。detail 是 API /stocks/{stock_id} 的回應；back_params 是從總覽帶來的 tab、only、q（「回總覽」用）。
-    embed：放在卡片牆的下方面板裡（?embed=1），不畫標題列、頁尾和「回總覽」。from_home：從首頁點進來，返回連結回首頁。"""
+               source: str = "") -> str:
+    """個股頁。detail 是 API /stocks/{stock_id} 的回應；back_params 是從總覽帶來的 tab、only、q（「回卡片牆」用）。
+    embed：放在卡片牆的下方面板裡（?embed=1），不畫標題列、頁尾和「回卡片牆」。source：從哪裡點進來，返回連結回那裡（home＝首頁、stats＝未來幾日，其他＝卡片牆）。"""
     page = views.stock_page(detail)
-    if from_home:
+    if source == "home":
         back_query, back_label = urllib.parse.urlencode({"date": ymd(page["day"])}), "回首頁"
+    elif source == "stats":
+        back_query, back_label = urllib.parse.urlencode({"view": "stats", "date": ymd(page["day"])}), "回未來幾日"
     else:
-        back_query, back_label = view_query({"date": ymd(page["day"]), **(back_params or {})}), "回總覽"
+        back_query, back_label = view_query({"date": ymd(page["day"]), **(back_params or {})}), "回卡片牆"
     return render("stock.html", notice=notice_text(requested, page["day"]), back_query=back_query, back_label=back_label,
                   embed=embed, **page)
 
@@ -135,10 +137,6 @@ def stats_html(cards: dict, stats: dict, dates: list[datetime.date], requested: 
     date = ymd(page["day"])
     current = {"view": "stats", "date": date, "part": part, "history": page["history"], "period": page["period"]}
 
-    def wall_query(tab: str) -> str:
-        """卡片牆的某個分頁（明天的交易限制點進去看是哪幾支）。"""
-        return view_query({"date": date, "tab": tab})
-
     def stats_query(**changes) -> str:
         """統計頁目前的參數，只換掉指定的（交易日、分頁、歷史期間、每日／每週）；預設值（未來幾日、近 30 個交易日、每週）不寫。"""
         params = {**current, **changes}
@@ -147,10 +145,10 @@ def stats_html(cards: dict, stats: dict, dates: list[datetime.date], requested: 
 
     return render("stats.html", notice=notice_text(requested, page["day"]), current_view="stats", part=part, parts=views.PARTS,
                   dates=picker_dates(dates, page["day"]),
-                  wall_query=wall_query, stats_query=stats_query, **page)
+                  stats_query=stats_query, **page)
 
 
 def error_html(message: str, embed: bool = False, day: datetime.date | None = None) -> str:
-    """錯誤頁：一行說明＋回總覽的連結（API 連不上、找不到資料、網址日期看不懂）。
-    embed：個股頁放在下方面板的 iframe 裡出錯時，不畫標題列、頁尾和「回總覽」（免得在面板裡又開一層網頁）。"""
+    """錯誤頁：一行說明＋回卡片牆的連結（API 連不上、找不到資料、網址日期看不懂）。
+    embed：個股頁放在下方面板的 iframe 裡出錯時，不畫標題列、頁尾和「回卡片牆」（免得在面板裡又開一層網頁）。"""
     return render("error.html", day=None, back_date=ymd(day) if day else "", message=message, embed=embed)

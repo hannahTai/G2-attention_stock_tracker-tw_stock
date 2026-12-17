@@ -1,11 +1,12 @@
 {% extends "base.html" %}
 {% import "_macros.html" as ui %}
+{% import "_charts.html" as chart %}
 {% block title %}{{ wall.name }} {{ wall.stock_id }}・{{ super() }}{% endblock %}
 
 {# 版面：最上面是狀態；下面一欄，由上往下 ——
-     AI 摘要 → 離處置還差幾次（四條路徑、30 格紀錄）→ 新聞資訊 → 公開資訊 → 注意紀錄 → 處置紀錄
+     AI 摘要 → 股價走勢（近 30／60／90 個交易日收盤價，可切換）→ 離處置還差幾次（四條路徑、30 格紀錄）→ 新聞資訊 → 公開資訊 → 注意紀錄 → 處置紀錄
    後面四區預設收起來（<details class="sec">，整個標題列都能點），標題旁寫幾則；打開後全部列出，新的在前，裡面不再摺疊。
-   embed：從卡片牆用下方面板（static/sheet.js）打開時，不畫標題列、頁尾和「回總覽」。
+   embed：從卡片牆用下方面板（static/sheet.js）打開時，不畫標題列、頁尾和「回卡片牆」。
    要顯示什麼、怎麼寫都在 views.stock_page 決定，這裡只排版。 #}
 {% block content %}
 {% if not embed %}<a class="back" href="?{{ back_query }}">‹ {{ back_label }}</a>{% endif %}
@@ -43,6 +44,21 @@
     {% endif %}
   </div>
 </section>
+
+{% if price_charts %}
+{# 30／60／90 日：三張圖都畫好，用 radio 切換（純 CSS，沒有 JavaScript 也能用）；radio 要放在切換鈕和圖的前面，~ 才選得到 #}
+<section class="block price-pick">
+  {% for p in price_charts %}<input type="radio" class="range-radio" name="price-range" id="pr{{ p.days }}" value="{{ p.days }}"{% if loop.first %} checked{% endif %} aria-label="近 {{ p.days }} 個交易日">{% endfor %}
+  <div class="block-head"><h3>股價走勢 <span class="muted small">每天的收盤價</span></h3>
+    <div class="seg" aria-hidden="true">{% for p in price_charts %}<label for="pr{{ p.days }}">{{ p.days }} 日</label>{% endfor %}</div></div>
+  <div class="box">
+    {% for p in price_charts %}<div class="pc pc{{ p.days }}">
+    {{ chart.price(p.chart, wall.name ~ " 近 " ~ p.days ~ " 個交易日收盤價走勢，藍點是被列注意的日子" ~ ("，紅底是處置期間" if p.chart.bands else "")) }}
+    <div class="legend-row"><span><i class="key-ink"></i>收盤</span><span><i class="key-dot"></i>被列注意</span>{% if p.chart.bands %}<span><i class="key-band"></i>處置期間</span>{% endif %}</div>
+    </div>{% endfor %}
+  </div>
+</section>
+{% endif %}
 
 <section class="block">
   <h3>離處置還差幾次</h3>
@@ -93,11 +109,11 @@
 {%- endmacro %}
 <section class="block" id="news">
   <details class="sec">
-    <summary><h3>新聞資訊 <span class="muted">近 {{ news_days }} 天{% if news %}・{{ news|length }} 則{% endif %}</span></h3><span class="chev" aria-hidden="true"></span></summary>
+    <summary><h3>新聞資訊 <span class="muted">近 30 個交易日{% if news %}・{{ news|length }} 則{% endif %}</span></h3><span class="chev" aria-hidden="true"></span></summary>
     <div class="sec-body">
   <div class="box">
     {% if news %}{{ news_list(news) }}
-    {% else %}<p class="muted small">近 {{ news_days }} 天沒有新聞</p>{% endif %}
+    {% else %}<p class="muted small">近 30 個交易日沒有新聞</p>{% endif %}
   </div>
     </div>
   </details>
@@ -142,7 +158,7 @@
   </details>
 </section>
 
-{# 處置紀錄：預設收起來，標題旁寫現在這次的日期（沒有就寫「無」或以前處置幾次）。現在這次（或已公布的這次）在 timeline，出關日寫在同一列下面；以前的處置灰色列在下面 #}
+{# 處置紀錄：預設收起來，標題旁寫現在這次的日期・第幾次・出關日（沒有就寫「無」或以前處置幾次）。現在這次（或已公布的這次）在 timeline，出關日寫在同一列下面；以前的處置灰色列在下面 #}
 {% macro step_list(steps) %}
 <ol class="timeline">
   {% for step in steps %}
@@ -155,7 +171,7 @@
 {% endmacro %}
 <section class="block">
   <details class="sec">
-    <summary><h3>處置紀錄 <span class="muted">{% if timeline %}{{ timeline[0].when }}・{{ timeline[0].text|truncate(16, true, '…', 0) }}{% elif not has_punishment %}無{% else %}以前處置 {{ past|length }} 次{% endif %}</span></h3><span class="chev" aria-hidden="true"></span></summary>
+    <summary><h3>處置紀錄 <span class="muted">{% if timeline %}{{ timeline[0].summary or (timeline[0].when + '・' + timeline[0].text)|truncate(24, true, '…', 0) }}{% elif not has_punishment %}無{% else %}以前處置 {{ past|length }} 次{% endif %}</span></h3><span class="chev" aria-hidden="true"></span></summary>
     <div class="sec-body">
   <div class="box">
       {% if show_glossary %}

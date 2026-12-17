@@ -20,10 +20,11 @@ kind（seal、amber、ok…）對應 static/style.css 的 class（.big.seal、.p
 import dataclasses
 import datetime
 import decimal
+import math
 import re
+import statistics
 
 from common import date_utils, rules, url_utils
-from common.config import NEWS_LOOKBACK_DAYS
 from dashboard import charts
 
 # ---------- 固定資料 ----------
@@ -42,6 +43,12 @@ CLAUSE_NAMES = {
     5: "漲跌＋券商占比過高", 6: "本益比淨值比＋週轉率", 7: "漲跌＋券資比放大", 8: "存託憑證溢折價",
     9: "日均量放大", 10: "累積週轉率過高", 11: "起迄價差異常", 12: "借券賣出占比高",
     13: "當沖占比過高", 14: "監視會報決議",
+}
+
+# 第 1～8 款的白話說法（統計頁「被處置的股票，之前多半因為什麼被列注意」用，款次寫在旁邊）
+CLAUSE_PLAIN = {
+    1: "近幾天漲跌太多", 2: "一段期間頭尾差太多", 3: "漲跌大、成交量暴增", 4: "漲跌大、換手太快",
+    5: "漲跌大、買賣集中在少數券商", 6: "股價偏貴、又換手太快", 7: "漲跌大、融券相對融資變多", 8: "存託憑證和原股票價差太大",
 }
 
 # 總覽的分區：(代號, 標題, 說明＝分頁 ⓘ 裡這一區是什麼)。每檔只會在一區（section_of() 決定），所以各區加起來＝全部
@@ -79,6 +86,8 @@ EMPTY_TEXT = {
 FILTERS = [
     ("listed", "當日注意股"),
     ("leave_today", "當日出關"),
+    ("round1", "第一次處置"),
+    ("round2", "第二次處置"),
 ]
 FILTER_KEYS = [key for key, _ in FILTERS]
 
@@ -139,7 +148,7 @@ def weekday(day: datetime.date) -> str:
     >>> weekday(datetime.date(2026, 11, 20))
     '五'
     """
-    return "一二三四五六日"[day.weekday()]
+    return charts.WEEKDAYS[day.weekday()]
 
 
 def roc(day: datetime.date) -> str:
@@ -192,9 +201,7 @@ def change(pct: decimal.Decimal | float | None) -> dict | None:
     """
     if pct is None:
         return None
-    kind = "up" if pct > 0 else "down" if pct < 0 else "flat"
-    arrow = {"up": "▲", "down": "▼", "flat": ""}[kind]
-    return {"text": f"{arrow}{abs(pct):.2f}%", "kind": kind}
+    return {"text": charts.pct_text(pct), "kind": charts.tone(pct) or "flat"}
 
 
 def price(value: decimal.Decimal | float | None) -> str | None:
@@ -259,7 +266,7 @@ def is_quiet(card: dict) -> bool:
 
 
 def filters_of(card: dict) -> set[str]:
-    """這張卡片符合哪幾個「只看」篩選（FILTERS 的代號）。
+    """這張卡片符合哪幾個「只看」篩選（FILTERS 的代號）。round1／round2：當日在處置期間，是第一次／第二次處置。
 
     >>> sorted(filters_of({"trade_date": datetime.date(2026, 11, 20), "is_listed_today": 1,
     ...                    "resume_date": datetime.date(2026, 11, 20)}))
@@ -270,6 +277,10 @@ def filters_of(card: dict) -> set[str]:
         result.add("listed")
     if card.get("resume_date") == day:
         result.add("leave_today")
+    if card.get("period_start") and card["period_start"] <= day <= card["period_end"]:
+        label = round_label(card.get("measure_type"))
+        if label in ("第一次處置", "第二次處置"):   # 人工管制撮合不算第一次、也不算第二次
+            result.add("round2" if label == "第二次處置" else "round1")
     return result
 
 
@@ -319,6 +330,20 @@ def round_of(measure: str | None) -> int:
     (2, 1, 1)
     """
     return 1 if not measure or "第一次" in measure else 2
+
+
+def round_label(measure: str | None) -> str:
+    """畫面上寫的處置種類：第一次處置／第二次處置照寫；其他措施（例如「人工管制撮合」）照原文寫，不當成第二次處置
+    （和統計頁 state_totals 只算 measure_type＝第二次處置 一致）。round_of 只拿來查處置規則（撮合間隔、預收）。
+
+    >>> round_label("第二次處置"), round_label("第一次處置"), round_label("人工管制撮合"), round_label(None)
+    ('第二次處置', '第一次處置', '人工管制撮合', '處置')
+    """
+    if measure and "第二次" in measure:
+        return "第二次處置"
+    if measure and "第一次" in measure:
+        return "第一次處置"
+    return measure or "處置"
 
 
 def rule_for(round_no: int, start: datetime.date | None, minutes: int | None = None) -> dict:
@@ -434,7 +459,7 @@ def tags(card: dict) -> list[dict]:
     if state == "punish" and card.get("period_end") == day:
         main["punish"] = {"text": "明日出關", "kind": "violet", "main": True}   # 明日出關分頁的卡片；紫色，和當天出關（綠）分開
     result = [main[state]] if state in main else []
-    if state == "punish" and round_of(card.get("measure_type")) == 2:
+    if state == "punish" and round_label(card.get("measure_type")) == "第二次處置":
         result.append({"text": "第二次處置", "kind": "mut", "main": False})
     if card.get("resume_date") == day:
         result.append({"text": "當日出關", "kind": "ok", "main": False})
@@ -645,6 +670,7 @@ class Step:
     kind: str = "plain"
     resume_when: str = ""
     note: str = ""
+    summary: str = ""   # 處置紀錄收起來時標題旁的一行（日期・第幾次・出關日）；只有現在這次有
 
 
 def timeline(card: dict) -> list[Step]:
@@ -655,8 +681,8 @@ def timeline(card: dict) -> list[Step]:
     ...     "period_start": datetime.date(2026, 10, 30), "period_end": datetime.date(2026, 11, 9),
     ...     "resume_date": datetime.date(2026, 11, 10), "measure_type": "第一次處置",
     ...     "next_listed_date": datetime.date(2026, 11, 3), "next_punish_round": 2})
-    >>> [(s.when, s.resume_when) for s in steps]
-    [('10/30–11/09', '11/10')]
+    >>> [(s.when, s.resume_when, s.summary) for s in steps]
+    [('10/30–11/09', '11/10', '10/30–11/09・第一次處置・11/10 出關')]
     """
     day, state, steps = card["trade_date"], status(card), []
 
@@ -665,8 +691,10 @@ def timeline(card: dict) -> list[Step]:
         rule = rule_for(round_of(measure), card["period_start"], card.get("match_interval_minutes"))
         condition = f"（{card['trigger_condition']}）" if card.get("trigger_condition") else ""
         resume = "" if state == "leave_today" else md(card.get("resume_date"))
-        steps.append(Step(md_range(card["period_start"], card["period_end"]),
-                          f"{measure}{condition}・{measures_text(rule)}", "seal", resume_when=resume))
+        when = md_range(card["period_start"], card["period_end"])
+        out = f"{md(card['resume_date'])} 出關" if card.get("resume_date") else ""
+        summary = "・".join(filter(None, [when, round_label(card.get("measure_type")), out]))
+        steps.append(Step(when, f"{measure}{condition}・{measures_text(rule)}", "seal", resume_when=resume, summary=summary))
         if state == "leave_today":
             steps.append(Step(md(card.get("resume_date")), "出關，恢復正常交易", "ok"))
     elif state == "soon":
@@ -877,10 +905,43 @@ def announcement_groups(rows: list[dict], trading_days: set[datetime.date]) -> l
 
 
 # ---------- 8. 個股頁 ----------
+PRICE_RANGES = (30, 60, 90)   # 個股頁走勢圖可以選的長度（交易日）
+
+
+def price_ranges(detail: dict, day: datetime.date) -> list[dict]:
+    """個股頁的走勢圖：近 30、60、90 個交易日各一張 [{days, chart}]；一天都沒有收盤價時是空的（不畫）。
+    收盤價一條線，被列注意的日子打點、處置期間畫底色。
+    橫軸：交易日曆再加上有收盤價的日子（交易日曆可能晚一兩天才抓到，不然選的那天的收盤會畫不出來、線尾寫成前一天的價錢）。
+
+    >>> d = [datetime.date(2026, 12, 1), datetime.date(2026, 12, 2)]
+    >>> charts_ = price_ranges({"price_days": d, "prices": [{"trade_date": d[1], "close_price": 30, "price_change": 1}]}, d[1])
+    >>> [c["days"] for c in charts_], price_ranges({"price_days": d, "prices": []}, d[1])
+    ([30, 60, 90], [])
+    """
+    rows = [p for p in detail.get("prices") or [] if p.get("close_price") is not None and p["trade_date"] <= day]
+    if not rows:
+        return []
+    closes = {p["trade_date"]: {"close": float(p["close_price"]),
+                                "change": float(p["price_change"]) if p.get("price_change") is not None else None}
+              for p in rows}
+    listed = {n["trade_date"]: n["clauses"] for n in detail.get("price_notices") or []}
+    periods = [(p["period_start"], p["period_end"]) for p in detail.get("price_punishments") or []]
+    calendar = detail.get("price_days") or []
+    result = []
+    for count in PRICE_RANGES:
+        shown = calendar[-count:]
+        first = shown[0] if shown else min(closes)
+        axis = sorted(set(shown) | {d for d in closes if d >= first})
+        chart = charts.price_chart(axis, {d: closes[d] for d in axis if d in closes}, listed, periods)
+        if chart:
+            result.append({"days": count, "chart": chart})
+    return result
+
+
 def stock_page(detail: dict) -> dict:
     """個股頁要的全部東西。detail 是 API /stocks/{stock_id} 的回應（日期、時間已換回 date、time）。
 
-    版面（一欄）：狀態 → AI 摘要 → 離處置還差幾次 → 新聞資訊 → 公開資訊 → 注意紀錄 → 處置紀錄。
+    版面（一欄）：狀態 → AI 摘要 → 股價走勢（30／60／90 個交易日，可切換）→ 離處置還差幾次 → 新聞資訊 → 公開資訊 → 注意紀錄 → 處置紀錄。
     新聞資訊（news）當天的在前；公開資訊（announcements，一天一組）、注意紀錄（notices）、以前的處置（past）新的在前。
     """
     day, row, days = detail["trade_date"], detail["card"], detail["trading_days"]
@@ -907,13 +968,14 @@ def stock_page(detail: dict) -> dict:
                          [(p["period_start"], p["period_end"]) for p in punishments])
     log = notice_log(cells, history)   # 新的在前
 
+    price_charts = price_ranges(detail, day)
+
     # 新聞資訊：當天的先列，前幾天的接在後面（sorted 是穩定排序，同一天裡照 API 的順序）
     news = [news_item(n) for n in sorted(detail.get("news") or [], key=lambda n: n.get("news_date") != day)]
     return {
         "day": day,
         "card": row,
         "wall": wall_card(row),
-        "news_days": NEWS_LOOKBACK_DAYS,   # 個股頁新聞資訊標題的「近 N 天」：和 API 回的天數同一個設定
         "ai_summary": ai_summary_box(detail.get("ai_summary")),   # 卡片 AI 摘要；還沒寫、沒通過檢查的是 None（網頁顯示說明）
         "news": news,
         # 公開資訊
@@ -931,51 +993,52 @@ def stock_page(detail: dict) -> dict:
         "paths": paths,
         "cells": cells,
         "legend": cell_legend(cells),
+        # 走勢：近 30、60、90 個交易日各一張（網頁上切換）；沒有任何收盤價時是空的（不畫）
+        "price_charts": price_charts,
     }
 
 
 # ---------- 9. 統計頁 ----------
-# 證交所的產業別代碼（上市公司清單的「產業別」）→ 名稱；沒列到的代碼顯示「產業 NN」
-INDUSTRY_NAMES = {
-    "01": "水泥工業", "02": "食品工業", "03": "塑膠工業", "04": "紡織纖維", "05": "電機機械", "06": "電器電纜",
-    "08": "玻璃陶瓷", "09": "造紙工業", "10": "鋼鐵工業", "11": "橡膠工業", "12": "汽車工業", "14": "建材營造業",
-    "15": "航運業", "16": "觀光餐旅", "17": "金融保險業", "18": "貿易百貨業", "19": "綜合", "20": "其他業",
-    "21": "化學工業", "22": "生技醫療業", "23": "油電燃氣業", "24": "半導體業", "25": "電腦及週邊設備業", "26": "光電業",
-    "27": "通信網路業", "28": "電子零組件業", "29": "電子通路業", "30": "資訊服務業", "31": "其他電子業", "32": "文化創意業",
-    "33": "農業科技業", "34": "電子商務", "35": "綠能環保", "36": "數位雲端", "37": "運動休閒", "38": "居家生活",
-    "91": "存託憑證",
-}
 PARTS = {"future": "未來幾日", "history": "歷史統計"}   # 統計頁的兩個分頁（網址 ?part=），預設未來幾日
 RELEASE_DAYS = 5                  # 未來出關日程看幾個交易日
 HISTORIES = {"30": "近 30 個交易日", "60": "近 60 個交易日", "all": "新制以來"}   # 歷史統計的期間（網址 ?history=），預設 30
 PERIODS = {"day": "每日", "week": "每週"}   # 新增處置的分組（網址 ?period=）；資料滿半年再考慮加「每月」
-INDUSTRY_SLICES = 4               # 產業組成的圓餅：前幾名各一塊，其他合成「其他」（塊太多就看不出大小）
-INDUSTRY_ROWS = 10                # 產業列注意比例：前幾名直接顯示，其他收起來（全部都列，不篩）
 
 
 def tomorrow_limits(cards: list[dict], next_day: datetime.date | None) -> list[dict]:
-    """明日交易限制：聽牌、即將處置、處置中三格，名稱、顏色、順序和卡片牆的分頁一樣，點了去那個分頁。
-    數字：聽牌＝明日再被列注意 1 次就處置（卡片牆「聽牌」分頁那些）；即將處置＝明日開始處置；處置中＝明日仍在處置（不含明日才開始的）。
+    """明日交易限制：處置中、即將處置、聽牌，名稱、顏色、順序和卡片牆的分頁一樣。
+    樣子和「未來出關日程」一樣：一類一列（長條＋檔數），點開列出是哪幾檔（stocks，照代號排）；width 是長條佔最長那根的百分比。
+    數字：處置中＝明日仍在處置（不含明日才開始的）；即將處置＝明日開始處置；
+    聽牌＝明日再被列注意 1 次就處置（卡片牆「聽牌」分頁那些）。
     明日出關不放這裡：「未來出關日程」的第一列就是明日。
     「即將處置」分頁還有今天剛達標、明天才公布的（後天才開始），所以分頁裡的檔數可能比這格多。
 
     >>> day, nxt = datetime.date(2026, 11, 26), datetime.date(2026, 11, 27)
-    >>> rows = tomorrow_limits([{"trade_date": day, "period_start": nxt, "period_end": datetime.date(2026, 12, 3)},
-    ...                         {"trade_date": day, "steps_left": 1}], nxt)
-    >>> [(r["label"], r["count"]) for r in rows]
-    [('聽牌', 1), ('即將處置', 1), ('處置中', 0)]
+    >>> rows = tomorrow_limits([{"trade_date": day, "stock_id": "1", "period_start": nxt, "period_end": datetime.date(2026, 12, 3)},
+    ...                         {"trade_date": day, "stock_id": "2", "steps_left": 1}], nxt)
+    >>> [(r["label"], [s["id"] for s in r["stocks"]]) for r in rows]
+    [('處置中', []), ('即將處置', ['1']), ('聽牌', ['2'])]
     """
-    def count(test) -> int:
-        return sum(1 for c in cards if next_day and test(c))
-
-    return [
-        {"label": "聽牌", "note": "再列注意 1 次即處置", "kind": "amber", "tab": "one",
-         "count": count(lambda c: section_of(c) == "one")},
-        {"label": "即將處置", "note": "明天開始處置", "kind": "orange", "tab": "soon",
-         "count": count(lambda c: c.get("period_start") == next_day)},
-        {"label": "處置中", "note": "明天還在處置", "kind": "seal", "tab": "punish",
-         "count": count(lambda c: c.get("period_start") and c["period_start"] < next_day <= c["period_end"])},
+    kinds = [
+        ("處置中", "明天還在處置", "seal", lambda c: c.get("period_start") and c["period_start"] < next_day <= c["period_end"]),
+        ("即將處置", "明天開始處置", "orange", lambda c: c.get("period_start") == next_day),
+        ("聽牌", "再列注意 1 次即處置", "amber", lambda c: section_of(c) == "one"),
     ]
+    rows = stock_groups(cards, [lambda c, t=test: bool(next_day) and t(c) for *_, test in kinds])
+    return [{"label": label, "note": note, "kind": kind, **row} for (label, note, kind, _), row in zip(kinds, rows, strict=True)]
+
+
+def stock_groups(cards: list[dict], tests: list) -> list[dict]:
+    """每個 test 挑出符合的股票（照代號排），一組一列 {count, width, stocks}；width 是長條佔最長那根的百分比。
+
+    >>> rows = stock_groups([{"stock_id": "2"}, {"stock_id": "1", "stock_name": "甲"}], [lambda c: True, lambda c: False])
+    >>> [(r["count"], r["width"]) for r in rows], rows[0]["stocks"]
+    ([(2, 100.0), (0, 0.0)], [{'id': '1', 'name': '甲'}, {'id': '2', 'name': '2'}])
+    """
+    stocks = [sorted(({"id": c["stock_id"], "name": c.get("stock_name") or c["stock_id"]} for c in cards if test(c)),
+                     key=lambda s: s["id"]) for test in tests]
+    top = max((len(s) for s in stocks), default=0) or 1
+    return [{"count": len(s), "width": round(len(s) / top * 100, 1), "stocks": s} for s in stocks]
 
 
 def release_rows(cards: list[dict], days: list[datetime.date]) -> list[dict]:
@@ -988,11 +1051,8 @@ def release_rows(cards: list[dict], days: list[datetime.date]) -> list[dict]:
     >>> [(r["count"], r["width"]) for r in rows], [s["name"] for s in rows[1]["stocks"]]
     ([(0, 0.0), (2, 100.0)], ['甲', '乙'])
     """
-    stocks = [sorted(({"id": c["stock_id"], "name": c.get("stock_name") or c["stock_id"]}
-                      for c in cards if c.get("resume_date") == d), key=lambda s: s["id"]) for d in days]
-    top = max((len(s) for s in stocks), default=0) or 1
-    return [{"day": d, "weekday": weekday(d), "count": len(s), "width": round(len(s) / top * 100, 1), "stocks": s}
-            for d, s in zip(days, stocks, strict=True)]
+    rows = stock_groups(cards, [lambda c, d=d: c.get("resume_date") == d for d in days])
+    return [{"day": d, "weekday": weekday(d), **row} for d, row in zip(days, rows, strict=True)]
 
 
 def fill_periods(rows: list[dict], period: str, days: list[datetime.date],
@@ -1034,108 +1094,195 @@ def average(values: list[int]) -> float | None:
     return sum(values) / len(values) if values else None
 
 
-def peak(days: list[datetime.date], values: list[int]) -> dict | None:
-    """期間內最多的那天（同樣多取最近的一天）和數字；沒有資料為 None。
+# 走哪一條路徑達標：白話（統計頁「被處置的股票，多半因為什麼」用；天＝交易日）
+PATH_PLAIN = {"streak3": ("連續 3 天", "第 1 款"), "streak5": ("連續 5 天", ""),
+              "in10": ("10 天內 6 次", ""), "in30": ("30 天內 12 次", "")}
+TOP_CLAUSES = 4   # 原因先列幾款，其他的收進「其他 N 款」
 
-    >>> peak([datetime.date(2026, 10, 8), datetime.date(2026, 10, 9), datetime.date(2026, 10, 12)], [3, 16, 16])
-    {'day': datetime.date(2026, 10, 12), 'value': 16}
+
+def clause_rows(trigger: dict, all_count: int | None = None) -> dict:
+    """被處置的原因：第 1～8 款各出現在幾次處置（width＝佔查得到原因的處置的百分比，長條用），多的在前；
+    前 TOP_CLAUSES 款放 top，其他有出現的放 rest；paths：走哪一條路徑達標，四條都列（照 PATH_PLAIN 的順序）。
+    all：期間內公布的處置共幾次（state_totals.punishments；有些查不到原因，所以 total 可能比較少）。
+
+    >>> page = clause_rows({"total": 10, "by_clause": [{"clause": 2, "count": 3}, {"clause": 1, "count": 7},
+    ...                                                {"clause": 5, "count": 1}, {"clause": 13, "count": 1}],
+    ...                     "paths": [{"path": "streak3", "count": 8}, {"path": "in10", "count": 2}]}, 12)
+    >>> [(r["no"], r["width"]) for r in page["top"]], [r["no"] for r in page["rest"]], page["all"]
+    ([(1, 70), (2, 30), (5, 10), (3, 0)], [], 12)
+    >>> page["first"]["no"], page["top_path"]["label"], [p["count"] for p in page["paths"]]
+    (1, '連續 3 天', [8, 0, 2, 0])
+    """
+    total = trigger.get("total") or 0
+    counts = {r["clause"]: r["count"] for r in trigger.get("by_clause") or []}
+    rows = [{"no": n, "name": CLAUSE_NAMES[n], "plain": CLAUSE_PLAIN[n], "count": counts.get(n, 0),
+             "width": percent(counts.get(n, 0), total)} for n in sorted(rules.COUNTED_CLAUSES)]
+    rows.sort(key=lambda r: (-r["count"], r["no"]))
+    by_path = {r["path"]: r["count"] for r in trigger.get("paths") or []}
+    paths = [{"key": k, "label": label, "hint": hint, "count": by_path.get(k, 0), "width": percent(by_path.get(k, 0), total)}
+             for k, (label, hint) in PATH_PLAIN.items()]
+    return {"total": total, "all": total if all_count is None else all_count,
+            "top": rows[:TOP_CLAUSES], "rest": [r for r in rows[TOP_CLAUSES:] if r["count"]],
+            "first": rows[0] if total and rows[0]["count"] else None, "paths": paths,   # 查不到任何一款時不寫「0 次是因為…」
+            "top_path": max(paths, key=lambda p: p["count"]) if total and any(p["count"] for p in paths) else None}
+
+
+def percent(n: int, base: int) -> int:
+    """n／base 的百分比（整數）；base 是 0 時為 0。
+
+    >>> percent(8, 38), percent(1, 8), percent(1, 0)
+    (21, 13, 0)
+    """
+    return int(n / base * 100 + 0.5) if base else 0   # 四捨五入（Python 的 round 是「五取偶」，12.5 會變 12）
+
+
+def wilson(k: int, n: int, z: float = 1.96) -> tuple[int, int]:
+    """k／n 的 95% 可能範圍（Wilson 區間，百分比取整數；z＝1.96 是 95%）：樣本少的時候範圍很寬，讀者看得出比例不太準。
+    n 是 0 時為 (0, 100)。
+
+    >>> wilson(35, 52), wilson(1, 1), wilson(0, 0)
+    ((54, 78), (21, 100), (0, 100))
+    """
+    if not n:
+        return 0, 100
+    p = k / n
+    center = (p + z * z / (2 * n)) / (1 + z * z / n)
+    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
+    lo, hi = max(0.0, center - half), min(1.0, center + half)
+    return int(lo * 100 + 0.5), int(hi * 100 + 0.5)   # 四捨五入，和 percent() 一樣
+
+
+LEAN_SHARE = 0.6   # 處置前後的漲跌：上漲（下跌）的次數超過 6 成才說「多半上漲（下跌）」，不然說「漲跌差不多」
+
+
+def signed_pct(value: float) -> str:
+    """漲跌幅：一位小數、一定帶正負號（色弱也分得出漲跌）。
+
+    >>> signed_pct(6.84), signed_pct(-1.6), signed_pct(0)
+    ('+6.8%', '−1.6%', '0.0%')
+    """
+    return charts.pct_text(value, 1, "+−")
+
+
+def return_summary(values: list[float]) -> dict | None:
+    """一組漲跌幅：中位數（幾次大漲大跌拉不動）和它的白話（half：「漲超過」＋▲6.8%）、上漲／下跌／平盤幾次和長條的寬度、
+    一句白話（lean：多半上漲／多半下跌／漲跌差不多，見 LEAN_SHARE）、四分位（名詞與算法用）。
+
+    >>> s = return_summary([-25, -5, 0, 8, 12, 30])
+    >>> s["median"], s["half"], s["up"], s["down"], s["flat"], s["n"], s["q1"], s["q3"], s["up_width"], s["lean"]
+    ('+4.0%', {'verb': '漲超過', 'text': '▲4.0%', 'tone': 'up'}, 3, 2, 1, 6, '−5.0%', '+12.0%', 50.0, '漲跌差不多')
+    >>> return_summary([-3, -1, 2])["lean"], return_summary([-3, -1])["half"]["verb"], return_summary([]) is None
+    ('多半下跌', '跌超過', True)
     """
     if not values:
         return None
-    i = max(range(len(values)), key=lambda k: (values[k], k))
-    return {"day": days[i], "value": values[i]}
+    v = sorted(values)
+    mid = statistics.median(v)
+    n, up, down = len(v), sum(x > 0 for x in v), sum(x < 0 for x in v)
+    lean = "多半上漲" if up > n * LEAN_SHARE else "多半下跌" if down > n * LEAN_SHARE else "漲跌差不多"
+    return {"median": signed_pct(mid), "half": half_text(mid),
+            "up": up, "down": down, "flat": n - up - down, "n": n, "lean": lean,
+            "up_width": round(up / n * 100, 1), "down_width": round(down / n * 100, 1),
+            "q1": signed_pct(statistics.median(v[:n // 2] or v)), "q3": signed_pct(statistics.median(v[(n + 1) // 2:] or v))}
 
 
-def clause_rows(trigger: dict) -> dict:
-    """計入處置條件的注意紀錄裡，第 1～8 款各出現在幾筆（百分比＝佔全部筆數），多的在前。
+def half_text(mid: float) -> dict:
+    """中位數的白話：「一半的處置，期間『漲超過』▲6.8%」；跌的寫「跌超過」▼（數字不再帶負號，免得「跌超過 −3%」意思反過來）。
 
-    >>> page = clause_rows({"total": 10, "by_clause": [{"clause": 2, "count": 3}, {"clause": 1, "count": 7},
-    ...                                                {"clause": 13, "count": 1}]})
-    >>> [(r["no"], r["pct"]) for r in page["rows"][:3]]
-    [(1, 70), (2, 30), (3, 0)]
+    >>> half_text(6.84), half_text(-3)["text"], half_text(0)["verb"]
+    ({'verb': '漲超過', 'text': '▲6.8%', 'tone': 'up'}, '▼3.0%', '在')
     """
-    total = trigger["total"] or 0
-    counts = {r["clause"]: r["count"] for r in trigger["by_clause"]}
-
-    def pct(n: int) -> int:
-        return round(n / total * 100) if total else 0
-
-    rows = [{"no": n, "name": CLAUSE_NAMES[n], "count": counts.get(n, 0), "pct": pct(counts.get(n, 0))}
-            for n in sorted(rules.COUNTED_CLAUSES)]
-    rows.sort(key=lambda r: (-r["count"], r["no"]))
-    return {"total": total, "rows": rows, "top": rows[0] if total else None}
+    verb = "漲超過" if mid > 0 else "跌超過" if mid < 0 else "在"
+    return {"verb": verb, "text": charts.pct_text(mid, 1), "tone": charts.tone(mid)}
 
 
-def industry_rows(rows: list[dict]) -> dict:
-    """各產業列注意比例：每 100 家上市公司有幾家被列注意（rate），全部產業照比例由高到低排（同樣高的家數多的在前），
-    不篩掉家數少的：每列都附「被列注意家數／上市公司家數」，讀者自己看得出家數多少。
-    rows 是前 INDUSTRY_ROWS 名（直接顯示），more 是其他（收起來）；overall 是全體上市公司（所有產業加總）的比例，當基準。
-    長條的刻度固定 0～100（和款次那張一樣），不會因為第一名是多少而變。
+def ratio_pct(a, b) -> float | None:
+    """a → b 漲跌幾 %（b／a − 1）；有一個沒有、或 a 是 0 時為 None。
 
-    >>> page = industry_rows([{"industry_code": "28", "companies": 104, "listed": 36},
-    ...                       {"industry_code": "24", "companies": 96, "listed": 22},
-    ...                       {"industry_code": "08", "companies": 5, "listed": 2}])
-    >>> [(r["name"], r["rate"]) for r in page["rows"]], page["more"], page["overall"]
-    ([('玻璃陶瓷', 40), ('電子零組件業', 35), ('半導體業', 23)], [], 29)
+    >>> ratio_pct(100, 75), ratio_pct(None, 3), ratio_pct(10, None)
+    (-25.0, None, None)
     """
-    def rate(listed: int, companies: int) -> int:
-        return round(listed / companies * 100) if companies else 0
-
-    rows = [r for r in rows if r["companies"]]   # 只剩下市公司的產業（現在 0 家）不列
-    ranked = sorted(rows,
-                    key=lambda r: (-r["listed"] / r["companies"], -r["companies"], r["industry_code"]))
-    total_listed, total_companies = sum(r["listed"] for r in rows), sum(r["companies"] for r in rows)
-    # above：比全體上市公司高（用沒四捨五入的比例比，4.4 和 3.6 都顯示 4 時照樣分得出高低）
-    items = [{"name": INDUSTRY_NAMES.get(r["industry_code"], f"產業 {r['industry_code']}"),
-              "rate": rate(r["listed"], r["companies"]), "listed": r["listed"], "companies": r["companies"],
-              "above": r["listed"] * total_companies > total_listed * r["companies"]} for r in ranked]
-    return {
-        "rows": items[:INDUSTRY_ROWS],
-        "more": items[INDUSTRY_ROWS:],
-        "overall": rate(total_listed, total_companies),
-        "overall_listed": total_listed, "overall_companies": total_companies,
-    }
+    return (float(b) / float(a) - 1) * 100 if a and b is not None else None
 
 
-def industry_share(rows: list[dict]) -> dict:
-    """被列注意的公司各產業占多少（每家公司只屬於一個產業，所以加起來剛好 100%；含之後下市的 listed_all）：
-    家數多的前 INDUSTRY_SLICES 個各一塊，
-    其他合成「其他」放最後。pct 是整數百分比，用最大餘數法讓加起來剛好 100；share 是精確的百分比、offset 是這塊從哪裡開始
-    （0～100，圓餅從 12 點順時針畫）。和 industry_rows 不同：這裡看的是「被列注意的公司都是哪些產業」，
-    公司多的產業塊就大，不代表比較容易被列注意。
+def punish_outcomes(stats: dict) -> dict:
+    """處置之後股價怎麼走：during＝處置期間（處置前一天 → 處置最後一天的收盤），after＝出關後 5 個交易日（return_summary）；
+    versus＝處置期間和同一段時間的加權指數比：幾次比大盤好、一般多（少）幾個百分點
+    （每次處置的差距取中位數）。
+    excluded：出關後 5 天內又被處置、不算進出關後的有幾次。
 
-    >>> page = industry_share([{"industry_code": "28", "companies": 104, "listed": 36},
-    ...                        {"industry_code": "24", "companies": 96, "listed": 22},
-    ...                        {"industry_code": "08", "companies": 5, "listed": 2}])
-    >>> page["total"], [(s["name"], s["pct"], s["offset"]) for s in page["slices"]]
-    (60, [('電子零組件業', 60, 0.0), ('半導體業', 37, 60.0), ('玻璃陶瓷', 3, 96.67)])
+    >>> page = punish_outcomes({"punish_returns": [
+    ...     {"before_close": 100, "end_close": 75, "after5_close": 82.5, "before_taiex": 100, "end_taiex": 102, "after5_taiex": 101},
+    ...     {"before_close": 50, "end_close": 54, "after5_close": None, "next_within5": True},
+    ...     {"before_close": None, "end_close": 10, "after5_close": None}]})
+    >>> page["during"]["median"], page["during"]["n"], page["after"]["median"], page["excluded"]
+    ('−8.5%', 2, '+10.0%', 1)
+    >>> page["versus"]   # −25% 對大盤 +2%：比大盤少 27 個百分點
+    {'beat': 0, 'n': 1, 'gap': '27.0', 'word': '少'}
     """
-    counted = [{**r, "n": r.get("listed_all", r["listed"])} for r in rows]   # 含之後下市的
-    ranked = sorted((r for r in counted if r["n"]), key=lambda r: (-r["n"], r["industry_code"]))
-    parts = [(INDUSTRY_NAMES.get(r["industry_code"], f"產業 {r['industry_code']}"), r["n"], False)
-             for r in ranked[:INDUSTRY_SLICES]]
-    rest = sum(r["n"] for r in ranked[INDUSTRY_SLICES:])
-    if rest:
-        parts.append(("其他", rest, True))
-    total = sum(n for _, n, _ in parts)
-    if not total:
-        return {"total": 0, "slices": []}
-    exact = [100 * n / total for _, n, _ in parts]
-    pcts = [int(e) for e in exact]
-    for i in sorted(range(len(parts)), key=lambda i: pcts[i] - exact[i])[:100 - sum(pcts)]:
-        pcts[i] += 1
-    return {"total": total, "slices": [
-        {"name": name, "listed": n, "other": other, "pct": pct, "share": round(e, 2), "offset": round(sum(exact[:i], 0.0), 2)}
-        for i, ((name, n, other), pct, e) in enumerate(zip(parts, pcts, exact, strict=True))]}
+    rows = stats.get("punish_returns") or []
+    during = [v for r in rows if (v := ratio_pct(r.get("before_close"), r.get("end_close"))) is not None]
+    after = [v for r in rows if (v := ratio_pct(r.get("end_close"), r.get("after5_close"))) is not None]
+
+    def versus(a: str, b: str, price_a: str, price_b: str) -> dict | None:
+        # 和大盤比：每次處置的股價漲跌減掉同一段時間大盤的漲跌；beat 幾次比大盤好、gap 差幾個百分點（中位數）
+        gaps = [s - t for r in rows if (s := ratio_pct(r.get(price_a), r.get(price_b))) is not None
+                and (t := ratio_pct(r.get(a), r.get(b))) is not None]
+        if not gaps:
+            return None
+        m = statistics.median(gaps)
+        return {"beat": sum(g > 0 for g in gaps), "n": len(gaps), "gap": f"{abs(m):.1f}",
+                "word": "多" if m > 0 else "少" if m < 0 else "差不多"}
+
+    return {"excluded": sum(1 for r in rows if r.get("next_within5")),
+            "during": return_summary(during), "after": return_summary(after),
+            "versus": versus("before_taiex", "end_taiex", "before_close", "end_close")}
+
+
+def one_outcome(stats: dict) -> dict | None:
+    """聽牌之後有沒有被處置（一段聽牌算一次）：rate、每 10 次約幾次（tenths）、95% 可能範圍（lo～hi）、
+    沒被處置幾次（missed）、次數少不少（few：不到 20 次）；width 是被處置那一段佔長條的百分比。沒有結束的聽牌為 None。
+
+    >>> one_outcome({"one_outcomes": {"episodes": 52, "punished": 35}})
+    {'rate': 67, 'tenths': 7, 'punished': 35, 'missed': 17, 'episodes': 52, 'lo': 54, 'hi': 78, 'few': False, 'width': 67.3}
+    """
+    one = stats.get("one_outcomes") or {}
+    k, n = one.get("punished", 0), one.get("episodes", 0)
+    if not n:
+        return None
+    lo, hi = wilson(k, n)
+    rate = percent(k, n)
+    return {"rate": rate, "tenths": int(k / n * 10 + 0.5),   # 用原本的比例四捨五入（29／65＝4.46 → 約 4 次），不從取過整數的 % 再取一次
+            "punished": k, "missed": n - k, "episodes": n,
+            "lo": lo, "hi": hi, "few": n < 20, "width": round(k / n * 100, 1)}
+
+
+def funnel(totals: dict | None) -> list[dict]:
+    """最上面那排：被列注意 → 聽牌過 → 被處置 → 30 個交易日內第二次處置，都是幾檔（一檔只算一次）；
+    width：和被列注意那格比的百分比（每格下面的長條）；各格是期間內各自的檔數，不一定是上一格的一部分。
+
+    >>> [(c["value"], c["width"]) for c in funnel({"listed_stocks": 155, "one_stocks": 55, "punished_stocks": 27, "second_stocks": 7})]
+    [(155, 100.0), (55, 35.5), (27, 17.4), (7, 4.5)]
+    >>> funnel(None)
+    []
+    """
+    if not totals:
+        return []
+    cells = [("被列為注意股", "listed_stocks"), ("聽牌過", "one_stocks"), ("被處置", "punished_stocks"),
+             ("30 個交易日內第二次處置", "second_stocks")]
+    base = totals.get("listed_stocks") or 0
+    return [{"label": label, "value": totals.get(key, 0),
+             # 各格各自算，可能比被列注意多：長條最多畫滿那一格
+             "width": min(100.0, round(totals.get(key, 0) / base * 100, 1)) if base else 0.0} for label, key in cells]
 
 
 def stats_page(cards: list[dict], stats: dict) -> dict:
     """統計頁要的全部東西。cards 是 API /cards 的 cards，stats 是 /stats 的回應（日期已換回 date）。
 
-    兩組：「明日與未來幾日」（明天的交易限制、未來 RELEASE_DAYS 個交易日哪天出關）和「歷史統計」（照從被盯上到被處置的順序：
-    每天被列注意、聽牌與處置中、開始處置、被處置前最常被列哪一款、哪些產業比較常被列注意；
-    期間 history：近 30、60 個交易日或新制以來，由 API 算好起日）。
-    每張圖一句結論（*_avg 等數字），只陳述數字，不推論以後會怎樣。
+    兩組：「明日與未來幾日」（明天交易限制、未來 RELEASE_DAYS 個交易日哪天出關）和「歷史統計」（期間 history：近 30、60 個交易日
+    或新制以來，由 API 算好起日）。歷史統計最上面三個重點（聽牌之後會不會被處置、被處置後股價怎麼走、最近處置多不多），
+    下面是這三個的圖；被處置多半因為什麼、一排漏斗（被列注意 → 聽牌 → 處置 → 第二次處置）、
+    每天的變化、名詞與算法收起來放在最後。只陳述數字，不推論以後會怎樣。
     """
     day = stats["trade_date"]
     next_days = stats["next_trading_days"]
@@ -1155,8 +1302,8 @@ def stats_page(cards: list[dict], stats: dict) -> dict:
     span = datetime.timedelta(days=4 if period == "week" else 0)
     complete = sum(1 for p in periods if (next_day >= p + length if next_day else p + span <= day))
     first = 1 if period == "week" and periods and periods[0] < stats["history_start"] else 0   # 期間從週中開始：第一週不滿一週
-    lengths = stats["punish_lengths"]
-    extended_days = rules.PUNISH_DAYS_EXTENDED["new"]
+    this_period = day - datetime.timedelta(days=day.weekday()) if period == "week" else day   # 這一天所在的那週（那天）
+    totals = stats.get("state_totals") or {}
     return {
         "day": day,
         "history": stats["history"],
@@ -1168,31 +1315,25 @@ def stats_page(cards: list[dict], stats: dict) -> dict:
         "tomorrow": tomorrow_limits(cards, next_day),
         "release_days": RELEASE_DAYS,
         "releases": release_rows(cards, next_days[:RELEASE_DAYS]),
-        # 注意股與第 13 款（第 13 款是注意股的一部分，同一張圖）
-        "attention_chart": charts.line_chart(days, [
-            {"name": "注意股", "kind": "accent", "values": series("listed")},
-            {"name": "第 13 款", "kind": "ink", "values": series("clause13")},
-        ]),
-        "listed_avg": average(series("listed")),
-        "clause13_avg": average(series("clause13")),
-        # 新增處置（每日／每週）；延長處置的事實也放這裡
+        # 歷史統計：三個重點和它們的圖、收起來的幾塊
+        "funnel": funnel(stats.get("state_totals")),
+        "one_outcome": one_outcome(stats),
+        "outcomes": punish_outcomes(stats),
+        "clauses": clause_rows(stats["trigger_clauses"], totals.get("punishments")),
+        # 最近處置多不多：新增處置（每日／每週），這週（這天）幾次、完整的週（天）平均幾次
         "period": period,
         "period_name": PERIODS.get(period, ""),
         "periods": PERIODS,
         "punish_chart": charts.column_chart(periods, counts, complete=complete, period=period, first=first),
+        "punish_now": by_period.get(this_period, 0),
         "punish_avg": average(counts[first:complete]),
-        "punish_ended": sum(r["count"] for r in lengths),
-        "punish_extended": sum(r["count"] for r in lengths if r["days"] == extended_days),
-        "extended_days": extended_days,
+        "extended_days": rules.PUNISH_DAYS_EXTENDED["new"],
         "normal_days": rules.PUNISH_DAYS["new"],
-        # 處置中、聽牌：都是「當天有幾檔在這個狀態」，同一張圖兩條線
+        # 每天的變化（收起來）：注意股與當沖太多（第 13 款是注意股的一部分，同一張圖）；處置中與聽牌
+        "attention_chart": charts.line_chart(days, [
+            {"name": "注意股", "kind": "accent", "values": series("listed")},
+            {"name": "當沖太多", "kind": "ink", "values": series("clause13")},   # 第 13 款，用白話
+        ]),
         "state_chart": charts.line_chart(days, [{"name": "處置中", "kind": "seal", "values": series("punish")},
                                                 {"name": "聽牌", "kind": "amber", "values": series("one")}], height=220),
-        "state_avg": (average(series("punish")), average(series("one"))),
-        "state_peak": (peak(days, series("punish")), peak(days, series("one"))),
-        "state_totals": stats.get("state_totals"),
-        # 款次、產業
-        "clauses": clause_rows(stats["trigger_clauses"]),
-        "industries": industry_rows(stats["industries"]),
-        "industry_share": industry_share(stats["industries"]),
     }

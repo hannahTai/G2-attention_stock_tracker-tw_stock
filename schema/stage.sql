@@ -144,6 +144,7 @@ CREATE TABLE IF NOT EXISTS stage_stock_price (
     source_fetched_at TIMESTAMP(6),
     PRIMARY KEY (trade_date, stock_id)
 );
+CREATE INDEX IF NOT EXISTS idx_stage_stock_price_stock ON stage_stock_price (stock_id, trade_date);   -- 用代號查某檔的收盤（個股頁的走勢、統計頁處置前後的股價）；主鍵是日期在前，用代號查不到
 COMMENT ON TABLE stage_stock_price IS '每日收盤行情：一天一檔一列（那天沒成交的不放）';
 COMMENT ON COLUMN stage_stock_price.trade_date IS '交易日';
 COMMENT ON COLUMN stage_stock_price.stock_id IS '證券代號';

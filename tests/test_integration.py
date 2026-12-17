@@ -274,17 +274,47 @@ def test_stats_queries_on_a_small_market(db):
         assert (daily[day]["listed"], daily[day]["clause13"]) == (1, 1)   # 只有 6533；0050 不是上市公司
         assert daily[days[3]]["one"] == 1                                 # 11/05 連 2 日：聽牌
         trigger = queries.trigger_clauses(conn, days[0], day)
-        assert trigger["total"] == 3                                      # 連 3 日計入的三天
-        assert {r["clause"]: r["count"] for r in trigger["by_clause"]} == {1: 3, 13: 1}
-        assert queries.industry_counts(conn, days[0], day) == [{"industry_code": "24", "companies": 2, "listed": 1,
-                                                                 "listed_all": 1}]   # 下市的不算
+        assert trigger["total"] == 1                                      # 一次處置算一次（以前是計入的三天各一筆）
+        assert {r["clause"]: r["count"] for r in trigger["by_clause"]} == {1: 1, 13: 1}
+        assert trigger["paths"] == [{"path": "streak3", "count": 1}]       # 走連 3 日達標
+        assert queries.one_outcomes(conn, days[0], day) == {"episodes": 1, "punished": 1}   # 11/05 聽牌一段，隔天被處置
         assert queries.new_punish(conn, days[0], day, "week") == [{"period_start": datetime.date(2026, 11, 9), "count": 1}]
         assert queries.new_punish(conn, days[0], day, "day") == [{"period_start": datetime.date(2026, 11, 9), "count": 1}]
-        assert queries.punish_lengths(conn, days[0], day) == []           # 還沒結束
         assert queries.state_totals(conn, days[0], day) == {"listed_stocks": 1, "clause13_stocks": 1, "punished_stocks": 1,
                                                             "punishments": 1, "second_stocks": 0, "one_stocks": 1}
         # 6533：被列注意 3 天（最後一天也列第 13 款）、11/05 聽牌、11/06 公布處置；0050 不是上市公司
 
+
+
+def test_punish_returns_with_taiex_and_next_punishment(db):
+    """處置後股價：處置前一天、處置最後一天、出關後第 5 個交易日的收盤和加權指數（同一天）。
+    6533 第一次處置 11/03～11/05，出關後第 3 天（11/10）又開始第二次：next_within5、出關後 5 日的收盤、指數為 NULL。
+    2330 處置 11/03～11/04、11/05 沒有成交（處置期間最後一個有成交的收盤是 11/04），出關後第 5 天 11/12 的收盤照算。"""
+    days = list(pd.bdate_range("2026-11-02", "2026-11-13").date)
+    with db.begin() as conn:
+        run = lambda sql, rows: conn.execute(sqlalchemy.text(sql), rows)   # noqa: E731
+        run("INSERT INTO stage_trading_day (trade_date, is_trading, taiex_index) VALUES (:d, TRUE, :t)",
+            [{"d": d, "t": 20000 + i * 100} for i, d in enumerate(days)])
+        run("INSERT INTO stage_company (company_id, short_name, full_name, industry_code, snapshot_date) "
+            "VALUES (:c, :c, :c, '24', '2026-11-02')",
+            [{"c": "6533"}, {"c": "2330"}])
+        run("INSERT INTO stage_stock_price (trade_date, stock_id, stock_name, close_price, price_change) VALUES (:d, :s, :s, :p, 0)",
+            [{"d": d, "s": "6533", "p": 100 + i} for i, d in enumerate(days)]
+            + [{"d": d, "s": "2330", "p": 500 + i * 10} for i, d in enumerate(days) if d != datetime.date(2026, 11, 5)])
+        run("INSERT INTO stage_punish (announce_date, stock_id, stock_name, trigger_condition, period_start, period_end, "
+            "measure_type, content, has_star_mark) VALUES (:a, :s, :s, '連續三次', :p, :e, '第一次處置', '', FALSE)",
+            [{"a": days[0], "s": "6533", "p": days[1], "e": days[3]}, {"a": days[5], "s": "6533", "p": days[6], "e": days[8]},
+             {"a": days[0], "s": "2330", "p": days[1], "e": days[3]}])
+    with db.connect() as conn:
+        rows = {(r["stock_id"], r["period_start"]): r for r in queries.punish_returns(conn, days[0], days[-1])}
+    first, again, tsmc = rows[("6533", days[1])], rows[("6533", days[6])], rows[("2330", days[1])]
+    assert (first["before_date"], float(first["before_close"]), float(first["before_taiex"])) == (days[0], 100, 20000)
+    assert (first["end_date"], float(first["end_close"]), float(first["end_taiex"])) == (days[3], 103, 20300)
+    assert first["next_within5"] and first["after5_close"] is None and first["after5_taiex"] is None
+    assert not again["next_within5"] and again["after5_date"] is None   # 出關後第 5 個交易日還沒到
+    assert (tsmc["end_date"], float(tsmc["end_close"]), float(tsmc["end_taiex"])) == (days[2], 520, 20200)   # 11/05 沒成交
+    assert (tsmc["after5_date"], float(tsmc["after5_close"]), float(tsmc["after5_taiex"])) == (days[8], 580, 20800)
+    assert not tsmc["next_within5"]
 
 # ---------- analyze 算之前的檢查：往前 30 個營業日都要有資料 ----------
 def test_analyze_needs_every_day_in_window(db):

@@ -72,14 +72,18 @@ def stats_response() -> dict:
         "period": "week",
         "new_punish": [{"period_start": datetime.date(2026, 8, 3), "count": 12},
                        {"period_start": datetime.date(2026, 8, 17), "count": 6}],
-        "punish_lengths": [{"days": 5, "count": 9}, {"days": 7, "count": 3}],
         "state_totals": {"listed_stocks": 30, "clause13_stocks": 7, "punished_stocks": 5, "punishments": 6, "second_stocks": 1,
                          "one_stocks": 8},
-        "trigger_clauses": {"total": 10, "by_clause": [{"clause": 1, "count": 7}, {"clause": 2, "count": 3},
-                                                        {"clause": 13, "count": 1}]},
-        "industries": [{"industry_code": "28", "companies": 104, "listed": 36},
-                       {"industry_code": "24", "companies": 96, "listed": 22},
-                       {"industry_code": "08", "companies": 5, "listed": 2}],
+        "trigger_clauses": {"total": 5, "by_clause": [{"clause": 1, "count": 4}, {"clause": 2, "count": 2}, {"clause": 3, "count": 1},
+                                                       {"clause": 4, "count": 1}, {"clause": 6, "count": 1}, {"clause": 13, "count": 1}],
+                            "paths": [{"path": "streak3", "count": 4}, {"path": "in10", "count": 1}]},
+        "punish_returns": [{"stock_id": "3333", "period_start": datetime.date(2026, 11, 2), "period_end": datetime.date(2026, 11, 6),
+                            "before_close": 100, "end_close": 75, "after5_close": 82.5,
+                            "before_taiex": 20000, "end_taiex": 20400, "after5_taiex": 20200, "next_within5": False},
+                           {"stock_id": "4444", "period_start": datetime.date(2026, 11, 9), "period_end": datetime.date(2026, 11, 13),
+                            "before_close": 50, "end_close": 54, "after5_close": None,
+                            "before_taiex": 20000, "end_taiex": 19800, "after5_taiex": None, "next_within5": True}],   # 5 天內又處置
+        "one_outcomes": {"episodes": 10, "punished": 4},
     }
 
 
@@ -96,5 +100,8 @@ def stock_detail(card: dict) -> dict:
         "trading_days": list(TRADING_DAYS),
         "notice_history": [{"trade_date": DAY, "clauses": "1", "is_counted": 1}],
         "punish_history": [],
+        "price_days": list(TRADING_DAYS),   # 走勢圖的日曆（這裡只有 30 天，和 trading_days 一樣）
+        "price_notices": [{"trade_date": DAY, "clauses": "1"}],
+        "price_punishments": [],
         "announcements": [dict(a) for a in ANNOUNCEMENTS],
     }

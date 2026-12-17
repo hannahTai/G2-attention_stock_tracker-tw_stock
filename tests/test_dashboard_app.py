@@ -40,6 +40,7 @@ def test_url_parameters_pick_the_page(web):
     assert 'class="tabs"' in web.get("/?tab=one").text and 'class="tabs"' in web.get("/?q=22").text   # 舊連結：有 tab、q 還是卡片牆
     assert 'id="home-data"' in web.get("/?view=home").text
     assert '<a class="back" href="?date=20261120">‹ 回首頁</a>' in web.get("/?stock=2222&date=20261120&from=home").text   # 從首頁點進來
+    assert '<a class="back" href="?view=stats&amp;date=20261120">‹ 回未來幾日</a>' in web.get("/?stock=2222&date=20261120&from=stats").text
     assert 'class="hero' in web.get("/?stock=2222&date=20261120").text
 
 
@@ -63,9 +64,9 @@ def test_unknown_stock_shows_error_page(web):
 
 
 def test_embedded_stock_error_has_no_header_or_back_link(web):
-    """下方面板（embed=1）裡的個股頁出錯：錯誤頁也不畫標題列、「回總覽」，免得在面板裡又開一層網頁。"""
+    """下方面板（embed=1）裡的個股頁出錯：錯誤頁也不畫標題列、「回卡片牆」，免得在面板裡又開一層網頁。"""
     page = web.get("/?stock=9999&embed=1").text
-    assert "11/20 沒有 9999 的資料" in page and 'class="topbar"' not in page and "回總覽" not in page
+    assert "11/20 沒有 9999 的資料" in page and 'class="topbar"' not in page and "回卡片牆" not in page
 
 
 def test_api_down_is_502(web, monkeypatch):

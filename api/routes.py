@@ -19,7 +19,6 @@ import sqlalchemy.exc
 
 from api import queries
 from common import rules
-from common.config import NEWS_LOOKBACK_DAYS
 from common.date_utils import parse_yyyymmdd_strict
 from common.repository import get_engine
 
@@ -31,6 +30,9 @@ TAG_STOCK = "注意股"
 
 # 統計頁的歷史統計最早到這天（近 30、60 個交易日也不早於這天）：8/10 新制施行起，只看新制
 STATS_START = rules.NEW_RULE_DATE
+
+# 個股頁走勢圖最長看幾個交易日（注意股第二款「起迄兩個營業日漲跌」最長看 90 個營業日）
+PRICE_DAYS = 90
 
 DATE_HELP = "交易日，只接受 8 位數字，例如 20261120；不給就是最新一天。沒有資料的日子改用那天以前最近的交易日"
 
@@ -87,28 +89,38 @@ def list_cards(date: str | None = fastapi.Query(None, description=DATE_HELP)) ->
 
 @router.get("/stocks/{stock_id}", tags=[TAG_STOCK])
 def get_stock(stock_id: str, date: str | None = fastapi.Query(None, description=DATE_HELP)) -> dict:
-    """個股：卡片、四條路徑計入的日子、近 30 個營業日的注意紀錄、處置紀錄、公開資訊（重大訊息）、
-    卡片 AI 摘要（和第三句的出處）、近 NEWS_LOOKBACK_DAYS 天的新聞。"""
+    """個股：卡片、四條路徑計入的日子、近 30 個營業日的注意紀錄、近 90 個營業日的收盤價（走勢圖）、處置紀錄、公開資訊（重大訊息）、
+    卡片 AI 摘要（和第三句的出處）、近 30 個營業日的新聞（和公開資訊同一段）。"""
     with get_engine().connect() as conn:
         day = pick_day(conn, parse_date(date))
         card = queries.card(conn, stock_id, day)
         if card is None:
             raise fastapi.HTTPException(status_code=404, detail=f"{day:%m/%d} 沒有 {stock_id} 的資料")
-        days = queries.trading_days(conn, day)
+        # 走勢圖可以看 30、60、90 個交易日，一次抓 90 天；注意紀錄、處置紀錄只要近 30 天，從裡面挑（條件和 SQL 一樣）
+        price_days = queries.trading_days(conn, day, PRICE_DAYS)
+        days = price_days[-30:]
         start = days[0] if days else day
+        price_start = price_days[0] if price_days else day
+        notices = queries.notice_history(conn, stock_id, price_start, day)
+        punishments = queries.punish_history(conn, stock_id, price_start, day)
         return {
             "trade_date": day,
             "card": card,
             "counted_dates": queries.counted_dates(conn, stock_id, day),
             "trading_days": days,
-            "notice_history": queries.notice_history(conn, stock_id, start, day),
-            "punish_history": queries.punish_history(conn, stock_id, start, day),
+            "notice_history": [n for n in notices if n["trade_date"] >= start],
+            "punish_history": [p for p in punishments if p["period_end"] >= start],
+            # 走勢圖：近 90 個交易日、每天的收盤價、被列注意的日子（款次）、處置期間
+            "price_days": price_days,
+            "prices": queries.price_history(conn, stock_id, price_start, day),
+            "price_notices": [{"trade_date": n["trade_date"], "clauses": n["clauses"]} for n in notices],
+            "price_punishments": [{"period_start": p["period_start"], "period_end": p["period_end"]} for p in punishments],
             "announcements": queries.announcements(conn, stock_id, start, day),
             "ai_summary": ({"summary": card["ai_summary"], "summarized_at": card.get("ai_summary_at"),
                             "reused": bool(card.get("ai_summary_reused")),
                             "sources": queries.news_by_ids(conn, card["ai_summary_news_ids"] or [])}
                            if card.get("ai_summary") else None),
-            "news": queries.stock_news(conn, stock_id, day - datetime.timedelta(days=NEWS_LOOKBACK_DAYS - 1), day),   # 含當天
+            "news": queries.stock_news(conn, stock_id, start, day),   # 含當天；資料庫裡有幾天就列幾天（被關注的日子才抓新聞）
         }
 
 
@@ -118,8 +130,9 @@ def get_stats(date: str | None = fastapi.Query(None, description=DATE_HELP),
               history: str = fastapi.Query("30", pattern="^(30|60|all)$",
                                            description="歷史統計的期間：30、60＝近 30、60 個交易日，all＝新制施行以來")) -> dict:
     """統計頁：之後 5 個交易日（未來出關日程），和歷史統計（期間由 history 決定，最早到 STATS_START）：
-    每日檔數（含第 13 款）、新增處置（每天或每週）、已結束的處置幾天、
-    計入處置條件的注意紀錄各款幾筆、各產業被列注意幾家。都只算上市公司、只看這一天（含）以前；
+    每日檔數（含第 13 款）、新增處置（每天或每週）、
+    被處置的原因（各款、走哪一條路，一次處置算一次）、
+    處置期間和出關後的股價與加權指數、聽牌之後被處置幾次（一段聽牌算一次）。都只算上市公司、只看這一天（含）以前；
     期間的起日不早於規則引擎有完整 30 個營業日資料的那天（在那之前「差幾次」不準）。"""
     with get_engine().connect() as conn:
         day = pick_day(conn, parse_date(date))
@@ -136,8 +149,8 @@ def get_stats(date: str | None = fastapi.Query(None, description=DATE_HELP),
             "daily": queries.daily_counts(conn, start, day),
             "period": period,
             "new_punish": queries.new_punish(conn, start, day, period),
-            "punish_lengths": queries.punish_lengths(conn, start, day),
             "trigger_clauses": queries.trigger_clauses(conn, start, day),
             "state_totals": queries.state_totals(conn, start, day),
-            "industries": queries.industry_counts(conn, start, day),
+            "punish_returns": queries.punish_returns(conn, start, day),
+            "one_outcomes": queries.one_outcomes(conn, start, day),
         }

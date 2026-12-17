@@ -33,6 +33,8 @@ def client(monkeypatch):
     monkeypatch.setattr(queries, "notice_history",
                         lambda conn, stock_id, start, end: [{"trade_date": DAY, "clauses": "1", "is_counted": 1}])
     monkeypatch.setattr(queries, "punish_history", lambda conn, stock_id, start, end: [])
+    monkeypatch.setattr(queries, "price_history",
+                        lambda conn, stock_id, start, end: [{"trade_date": DAY, "close_price": 31.5, "price_change": 0.5}])
     monkeypatch.setattr(queries, "announcements", lambda conn, stock_id, start, end: [dict(a) for a in ANNOUNCEMENTS])
     monkeypatch.setattr(queries, "stock_news", lambda conn, stock_id, start, end: [])
     monkeypatch.setattr(queries, "news_by_ids", lambda conn, news_ids: [])
@@ -73,11 +75,28 @@ def test_eight_digit_date_works(client):
 
 def test_stock_returns_everything_the_page_needs(client):
     body = client.get("/stocks/2222").json()
-    assert set(body) == {"trade_date", "card", "counted_dates", "trading_days", "notice_history",
-                         "punish_history", "announcements", "ai_summary", "news"}
+    assert set(body) == {"trade_date", "card", "counted_dates", "trading_days", "notice_history", "punish_history",
+                         "price_days", "prices", "price_notices", "price_punishments", "announcements", "ai_summary", "news"}
     assert body["counted_dates"] == {"streak3": ["2026-11-19", "2026-11-20"]}
+    assert body["prices"] == [{"trade_date": "2026-11-20", "close_price": 31.5, "price_change": 0.5}]   # 走勢圖
     assert body["announcements"][0]["announce_time"] == "15:26:00"
     assert body["ai_summary"] is None and body["news"] == []   # 還沒寫摘要、沒有新聞
+
+
+def test_stock_price_chart_covers_90_days_but_records_only_30(client, monkeypatch):
+    """走勢圖一次給 90 個交易日；注意紀錄、處置紀錄從同一批資料挑近 30 個交易日（和用 30 天查的結果一樣）。"""
+    calendar = [datetime.date(2026, 7, 1) + datetime.timedelta(days=i) for i in range(90)]
+    starts = []
+    monkeypatch.setattr(queries, "trading_days", lambda conn, day, count=30: calendar[-count:])
+    monkeypatch.setattr(queries, "notice_history", lambda conn, stock_id, start, end: starts.append(start) or [
+        {"trade_date": calendar[0], "clauses": "2", "is_counted": 1}, {"trade_date": calendar[-1], "clauses": "1", "is_counted": 1}])
+    monkeypatch.setattr(queries, "punish_history", lambda conn, stock_id, start, end: [
+        {"period_start": calendar[1], "period_end": calendar[5]}, {"period_start": calendar[-3], "period_end": calendar[-1]}])
+    body = client.get("/stocks/2222").json()
+    assert starts == [calendar[0]] and len(body["price_days"]) == 90 and len(body["trading_days"]) == 30
+    assert [n["clauses"] for n in body["notice_history"]] == ["1"]
+    assert body["price_notices"] == [{"trade_date": str(calendar[0]), "clauses": "2"}, {"trade_date": str(calendar[-1]), "clauses": "1"}]
+    assert len(body["punish_history"]) == 1 and len(body["price_punishments"]) == 2
 
 
 def test_stock_ai_summary_comes_with_its_news_sources(client, monkeypatch):
@@ -103,20 +122,18 @@ def test_stats_returns_everything_the_page_needs(client, monkeypatch):
                         lambda conn, start, day: asked.setdefault("daily_start", start) and fake["daily"])
     monkeypatch.setattr(queries, "new_punish",
                         lambda conn, start, day, period: asked.setdefault("punish", (start, period)) and fake["new_punish"])
-    monkeypatch.setattr(queries, "punish_lengths",
-                        lambda conn, since, day: asked.setdefault("since", since) and fake["punish_lengths"])
     monkeypatch.setattr(queries, "state_totals", lambda conn, start, day: fake["state_totals"])
     monkeypatch.setattr(queries, "trigger_clauses",
                         lambda conn, start, day: asked.setdefault("trigger_start", start) and fake["trigger_clauses"])
-    monkeypatch.setattr(queries, "industry_counts",
-                        lambda conn, start, day: asked.setdefault("start", start) and fake["industries"])
+    monkeypatch.setattr(queries, "punish_returns", lambda conn, start, day: fake["punish_returns"])
+    monkeypatch.setattr(queries, "one_outcomes", lambda conn, start, day: fake["one_outcomes"])
     body = client.get("/stats").json()
     assert set(body) == {"trade_date", "next_trading_days", "history", "history_start", "daily", "period", "new_punish",
-                         "punish_lengths", "trigger_clauses", "state_totals", "industries"}
+                         "trigger_clauses", "state_totals", "punish_returns", "one_outcomes"}
     assert body["next_trading_days"][0] == "2026-11-23" and body["daily"][-1]["clause13"] == 5
     # 預設近 30 個交易日（假資料只有 3 天：從 TRADING_DAYS[0] 起）、新增處置每週；全部的期間都一樣
     start = TRADING_DAYS[0]
-    assert asked == {"daily_start": start, "punish": (start, "week"), "trigger_start": start, "since": start, "start": start}
+    assert asked == {"daily_start": start, "punish": (start, "week"), "trigger_start": start}
     assert client.get("/stats", params={"period": "month"}).status_code == 422   # 只有 day、week
     assert body["history_start"] == TRADING_DAYS[0].isoformat()
 

@@ -5,7 +5,7 @@
 -- 先 DROP 再 CREATE：重跑會用最新的定義蓋掉舊的，不影響資料
 -- （PostgreSQL 的 CREATE OR REPLACE VIEW 不能拿掉欄位、改欄位順序或型別，所以整個重建）
 
-DROP VIEW IF EXISTS app_card, app_trading_day, app_holiday, app_company, app_notice_history, app_punish_history,
+DROP VIEW IF EXISTS app_card, app_trading_day, app_stock_price, app_holiday, app_company, app_notice_history, app_punish_history,
     app_announcement, app_stock_news, stage_watched_stock;
 
 
@@ -120,9 +120,15 @@ LEFT JOIN stage_punish s
 -- ---------- 交易日 ----------
 -- 網頁畫注意紀錄格子（近 30 個營業日）、算公告和處置紀錄的起日用
 CREATE VIEW app_trading_day AS
-SELECT trade_date
+SELECT trade_date, taiex_index   -- taiex_index：加權指數收盤（統計頁拿處置期間的股價和大盤比）
 FROM stage_trading_day
 WHERE is_trading;
+
+
+-- ---------- 每日收盤（個股頁的股價走勢、統計頁處置前後的股價）----------
+CREATE VIEW app_stock_price AS
+SELECT trade_date, stock_id, close_price, price_change
+FROM stage_stock_price;
 
 
 -- ---------- 休市日 ----------

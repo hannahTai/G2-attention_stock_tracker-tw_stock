@@ -200,8 +200,8 @@
     if (locked && !shown(locked)) unlock();
   });
 
-  // 看個股頁：從下面拉出（static/sheet.js，和卡片牆同一種面板，矮一點）；關掉後焦點回到「看個股頁」
-  const sheet = Sheet.create({ short: true });
+  // 看個股頁：從下面拉出（static/sheet.js，和卡片牆同一種面板）；關掉後焦點回到「看個股頁」
+  const sheet = Sheet.create();
   $('pGo').addEventListener('click', e => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || !locked) return; e.preventDefault(); sheet.open(stockHref(locked.stock), $('pGo')); });
   // Esc：面板開著時 sheet.js 先關面板（defaultPrevented），沒開才解除鎖定
   addEventListener('keydown', e => { if (e.key === 'Escape' && !e.defaultPrevented && !sheet.isOpen() && locked) unlock(); });
