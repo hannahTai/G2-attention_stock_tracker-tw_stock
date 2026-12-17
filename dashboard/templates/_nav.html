@@ -1,7 +1,7 @@
 {# 每一頁都有的四個分頁：首頁、卡片牆、未來幾日、歷史統計（後兩個是統計頁的 part），帶著目前的交易日。
    用法：{% from "_nav.html" import nav %}，再 {{ nav(current_view, day, part, stats_query) }}。
    current_view：home_html 給 home、overview_html 給 wall、stats_html 給 stats（再看 part），個股頁都不標。
-   在統計頁上，未來幾日／歷史統計之間切換不整頁換（stats.js 換掉內容和這一列，連結帶著目前的期間、每日／每週） #}
+   在統計頁上，未來幾日／歷史統計之間切換不整頁換（stats.js 換掉內容和這一列，連結帶著目前的交易日） #}
 {% macro nav(current_view, day, part=None, stats_query=None) -%}
 <nav class="nav" id="page-nav" aria-label="切換頁面">
   <a href="{% if day %}?date={{ ymd(day) }}{% else %}/{% endif %}" {% if current_view == 'home' %}aria-current="page"{% endif %}><span class="k">HOME</span>首頁</a>

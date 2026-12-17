@@ -113,29 +113,28 @@ def test_stock_ai_summary_comes_with_its_news_sources(client, monkeypatch):
 
 
 def test_stats_returns_everything_the_page_needs(client, monkeypatch):
-    """統計頁：每一塊都有，產業的期間從近 30 個營業日的第一天起；新制後已結束的處置從 8/10 起算。"""
+    """統計頁：之後的交易日、每週新增處置、每一段聽牌、概況、處置前後的股價、排行；
+    歷史統計從 8/10 新制起（規則引擎資料更早就有完整 30 個營業日）。"""
     fake = stats_response()
     asked = {}
     monkeypatch.setattr(queries, "next_trading_days", lambda conn, day: fake["next_trading_days"])
     monkeypatch.setattr(queries, "first_full_history_day", lambda conn: datetime.date(2026, 6, 12))
-    monkeypatch.setattr(queries, "daily_counts",
-                        lambda conn, start, day: asked.setdefault("daily_start", start) and fake["daily"])
-    monkeypatch.setattr(queries, "new_punish",
-                        lambda conn, start, day, period: asked.setdefault("punish", (start, period)) and fake["new_punish"])
-    monkeypatch.setattr(queries, "state_totals", lambda conn, start, day: fake["state_totals"])
-    monkeypatch.setattr(queries, "trigger_clauses",
-                        lambda conn, start, day: asked.setdefault("trigger_start", start) and fake["trigger_clauses"])
+    monkeypatch.setattr(queries, "new_punish", lambda conn, start, day: asked.setdefault("punish", start) and fake["new_punish"])
+    monkeypatch.setattr(queries, "episodes", lambda conn, start, day: asked.setdefault("episodes", start) and fake["episodes"])
+    monkeypatch.setattr(queries, "state_totals", lambda conn, start, day: asked.setdefault("totals", start) and fake["totals"])
     monkeypatch.setattr(queries, "punish_returns", lambda conn, start, day: fake["punish_returns"])
-    monkeypatch.setattr(queries, "one_outcomes", lambda conn, start, day: fake["one_outcomes"])
+    monkeypatch.setattr(queries, "top_punished", lambda conn, start, day: fake["top_punished"])
+    monkeypatch.setattr(queries, "punish_by_industry", lambda conn, start, day: fake["industries"])
     body = client.get("/stats").json()
-    assert set(body) == {"trade_date", "next_trading_days", "history", "history_start", "daily", "period", "new_punish",
-                         "trigger_clauses", "state_totals", "punish_returns", "one_outcomes"}
-    assert body["next_trading_days"][0] == "2026-11-23" and body["daily"][-1]["clause13"] == 5
-    # 預設近 30 個交易日（假資料只有 3 天：從 TRADING_DAYS[0] 起）、新增處置每週；全部的期間都一樣
-    start = TRADING_DAYS[0]
-    assert asked == {"daily_start": start, "punish": (start, "week"), "trigger_start": start}
-    assert client.get("/stats", params={"period": "month"}).status_code == 422   # 只有 day、week
-    assert body["history_start"] == TRADING_DAYS[0].isoformat()
+    assert set(body) == {"trade_date", "next_trading_days", "history_start", "new_punish", "after_days", "episodes",
+                         "totals", "punish_returns", "top_punished", "industries"}
+    assert body["next_trading_days"][0] == "2026-11-23" and body["after_days"] == 10
+    assert body["top_punished"][0]["last_start"] == "2026-11-10" and body["industries"][0]["industry_code"] == "28"
+    assert asked == {"punish": datetime.date(2026, 8, 10), "episodes": datetime.date(2026, 8, 10),
+                     "totals": datetime.date(2026, 8, 10)}
+    assert body["history_start"] == "2026-08-10"
+    monkeypatch.setattr(queries, "first_full_history_day", lambda conn: datetime.date(2026, 9, 1))
+    assert client.get("/stats").json()["history_start"] == "2026-09-01"   # 規則引擎資料不滿 30 個營業日的日子不算
 
 
 def test_unknown_stock_is_404(client):

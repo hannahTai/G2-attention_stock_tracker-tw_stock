@@ -56,34 +56,52 @@ NEXT_TRADING_DAYS = [datetime.date(2026, 11, 23), datetime.date(2026, 11, 24), d
                      datetime.date(2026, 11, 26), datetime.date(2026, 11, 27)]
 
 
+def episode(punished: bool, close10: float | None = None) -> dict:
+    """API /stats 的 episodes 一列（一段聽牌）：第一天收盤 100、加權指數 20000；close10 是之後第 10 個交易日的收盤
+    （None＝還沒到），到了的那天指數 20200（同期大盤 +1%）。"""
+    return {"stock_id": "9999", "first_day": datetime.date(2026, 10, 1), "punished": punished,
+            "first_close": 100, "first_taiex": 20000,
+            "day10": datetime.date(2026, 10, 15) if close10 is not None else None, "close10": close10,
+            "taiex10": 20200 if close10 is not None else None}
+
+
+def punish_return(before: float, end: float, after5: float | None = None, within5: bool = False) -> dict:
+    """API /stats 的 punish_returns 一列：處置前一天收盤 before、最後一天 end、出關後第 5 個交易日 after5；
+    加權指數 20000 → 20400（處置期間 +2%）→ 20196（出關後 −1%）。"""
+    return {"stock_id": "9999", "period_start": datetime.date(2026, 10, 1), "period_end": datetime.date(2026, 10, 7),
+            "before_close": before, "before_taiex": 20000, "end_close": end, "end_taiex": 20400,
+            "after5_close": after5, "after5_taiex": 20196 if after5 is not None else None, "next_within5": within5}
+
+
 def stats_response() -> dict:
     """API /stats 的回應（日期已換回 date）。和 CARDS 搭配：下一個交易日 11/23 丁公司開始處置、丙公司恢復正常交易。
-    每日、每週都跨 8/10 新制，前後各有資料（算得出前後平均）。"""
+    聽牌 10 次、4 次被處置。聽牌之後 10 個交易日：被處置的 −20%、−10%、−15%（一次還沒到），
+    沒被處置的 +5%、−2%、+10%、0%、+2%（一次還沒到）。
+    新增處置：8/10 那週 12 次、8/17 那週 6 次，到 11/16 那週共 15 週。
+    處置期間：−10%、+20%、+5%；出關後：+10%、−5%（一次 5 天內又被處置）。"""
     return {
         "trade_date": DAY,
-        "history": "30",
-        "history_start": datetime.date(2026, 8, 3),
+        "history_start": datetime.date(2026, 8, 10),
         "next_trading_days": list(NEXT_TRADING_DAYS),
-        "daily": [
-            {"trade_date": datetime.date(2026, 8, 7), "listed": 30, "clause13": 1, "one": 2, "punish": 20},
-            {"trade_date": datetime.date(2026, 8, 10), "listed": 20, "clause13": 3, "one": 1, "punish": 10},
-            {"trade_date": DAY, "listed": 4, "clause13": 5, "one": 1, "punish": 1},
-        ],
-        "period": "week",
-        "new_punish": [{"period_start": datetime.date(2026, 8, 3), "count": 12},
+        "new_punish": [{"period_start": datetime.date(2026, 8, 10), "count": 12},
                        {"period_start": datetime.date(2026, 8, 17), "count": 6}],
-        "state_totals": {"listed_stocks": 30, "clause13_stocks": 7, "punished_stocks": 5, "punishments": 6, "second_stocks": 1,
-                         "one_stocks": 8},
-        "trigger_clauses": {"total": 5, "by_clause": [{"clause": 1, "count": 4}, {"clause": 2, "count": 2}, {"clause": 3, "count": 1},
-                                                       {"clause": 4, "count": 1}, {"clause": 6, "count": 1}, {"clause": 13, "count": 1}],
-                            "paths": [{"path": "streak3", "count": 4}, {"path": "in10", "count": 1}]},
-        "punish_returns": [{"stock_id": "3333", "period_start": datetime.date(2026, 11, 2), "period_end": datetime.date(2026, 11, 6),
-                            "before_close": 100, "end_close": 75, "after5_close": 82.5,
-                            "before_taiex": 20000, "end_taiex": 20400, "after5_taiex": 20200, "next_within5": False},
-                           {"stock_id": "4444", "period_start": datetime.date(2026, 11, 9), "period_end": datetime.date(2026, 11, 13),
-                            "before_close": 50, "end_close": 54, "after5_close": None,
-                            "before_taiex": 20000, "end_taiex": 19800, "after5_taiex": None, "next_within5": True}],   # 5 天內又處置
-        "one_outcomes": {"episodes": 10, "punished": 4},
+        "after_days": 10,
+        "episodes": [
+            episode(True, 80), episode(True, 90), episode(True, 85), episode(True),
+            episode(False, 105), episode(False, 98), episode(False, 110), episode(False, 100), episode(False, 102),
+            episode(False),
+        ],
+        "totals": {"listed_stocks": 40, "daily_listed": 12.5, "listed_punished": 10, "punished_stocks": 10,
+                   "punishments": 18, "second_punishments": 3},
+        "punish_returns": [punish_return(100, 90, 99), punish_return(50, 60, 57), punish_return(20, 21, None, True)],
+        "top_punished": [
+            {"stock_id": "6213", "stock_name": "聯茂", "count": 3,
+             "last_start": datetime.date(2026, 11, 10), "last_end": datetime.date(2026, 11, 16)},
+            {"stock_id": "2466", "stock_name": "冠西電", "count": 2,
+             "last_start": datetime.date(2026, 10, 1), "last_end": datetime.date(2026, 10, 7)},
+        ],
+        "industries": [{"industry_code": "28", "punishments": 6, "stocks": 4, "companies": 104},
+                       {"industry_code": "24", "punishments": 3, "stocks": 2, "companies": 96}],
     }
 
 

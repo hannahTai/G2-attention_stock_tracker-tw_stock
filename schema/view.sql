@@ -120,12 +120,12 @@ LEFT JOIN stage_punish s
 -- ---------- 交易日 ----------
 -- 網頁畫注意紀錄格子（近 30 個營業日）、算公告和處置紀錄的起日用
 CREATE VIEW app_trading_day AS
-SELECT trade_date, taiex_index   -- taiex_index：加權指數收盤（統計頁拿處置期間的股價和大盤比）
+SELECT trade_date, taiex_index   -- taiex_index：加權指數收盤（統計頁拿聽牌之後、處置期間和出關後的股價和大盤比）
 FROM stage_trading_day
 WHERE is_trading;
 
 
--- ---------- 每日收盤（個股頁的股價走勢、統計頁處置前後的股價）----------
+-- ---------- 每日收盤（個股頁的股價走勢、統計頁聽牌之後、處置前後的股價）----------
 CREATE VIEW app_stock_price AS
 SELECT trade_date, stock_id, close_price, price_change
 FROM stage_stock_price;
@@ -142,7 +142,7 @@ WHERE btrim(holiday_name) NOT LIKE '%交易日';
 
 
 -- ---------- 上市公司 ----------
--- 統計頁用：產業分布（每個產業有幾家上市公司、幾家被列注意）、每日檔數只算上市公司（和 app_card.is_company 同一個判斷：下市的也算，那時候是上市公司）
+-- 統計頁用：只算上市公司（和 app_card.is_company 同一個判斷：下市的也算，那時候是上市公司）、產業分布（各產業被處置幾次、現在有幾家上市公司）
 CREATE VIEW app_company AS
 SELECT
     company_id,

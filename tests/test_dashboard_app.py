@@ -21,6 +21,7 @@ def fake_api(monkeypatch):
     monkeypatch.setattr(client, "dates", lambda: [DAY])
     monkeypatch.setattr(client, "cards", lambda day=None: {"trade_date": DAY, "cards": [dict(c) for c in CARDS]})
     monkeypatch.setattr(client, "stock", stock)
+    monkeypatch.setattr(client, "stats", lambda day=None: stats_response())
 
 
 @pytest.fixture
@@ -41,6 +42,8 @@ def test_url_parameters_pick_the_page(web):
     assert 'id="home-data"' in web.get("/?view=home").text
     assert '<a class="back" href="?date=20261120">‹ 回首頁</a>' in web.get("/?stock=2222&date=20261120&from=home").text   # 從首頁點進來
     assert '<a class="back" href="?view=stats&amp;date=20261120">‹ 回未來幾日</a>' in web.get("/?stock=2222&date=20261120&from=stats").text
+    history = web.get("/?stock=2222&date=20261120&from=history").text
+    assert '<a class="back" href="?view=stats&amp;date=20261120&amp;part=history">‹ 回歷史統計</a>' in history
     assert 'class="hero' in web.get("/?stock=2222&date=20261120").text
 
 
@@ -113,14 +116,9 @@ def test_no_api_docs_on_the_web_page(web):
     assert web.get("/docs").status_code == 404
 
 
-def test_stats_page_and_bad_params(web, monkeypatch):
-    monkeypatch.setattr(client, "stats",
-                        lambda day=None, period="week", history="30": {**stats_response(), "period": period, "history": history})
+def test_stats_page_and_bad_params(web):
     assert web.get("/", params={"view": "stats"}).status_code == 200
-    assert web.get("/", params={"view": "stats", "history": "all"}).status_code == 200
     assert web.get("/", params={"view": "stats", "part": "history"}).status_code == 200
     assert web.get("/", params={"view": "stats", "part": "x"}).status_code == 400
-    bad = web.get("/", params={"view": "stats", "history": "90"})
-    assert bad.status_code == 400 and "只能看近 30、60 個交易日" in bad.text
-    assert web.get("/", params={"view": "stats", "period": "day"}).status_code == 200
-    assert web.get("/", params={"view": "stats", "period": "month"}).status_code == 400
+    # 以前的期間、每日／每週參數（舊連結）不管它，照樣是新制以來、每週
+    assert web.get("/", params={"view": "stats", "part": "history", "history": "60", "period": "day"}).status_code == 200

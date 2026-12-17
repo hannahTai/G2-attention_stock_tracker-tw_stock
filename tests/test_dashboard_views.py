@@ -141,24 +141,45 @@ def test_stats_tomorrow_limits_and_releases_come_from_the_cards():
 
 
 def test_stats_numbers_for_the_insights():
-    """漏斗、聽牌之後被處置幾成、處置後的漲跌（和大盤比）、原因、產業、本週新增處置：都從 API 的數字算。"""
+    """聽牌之後會不會被處置、聽牌之後 10 個交易日的平均漲跌（被處置的、沒被處置的、大盤）、本週新增處置：
+    都從 API 的 episodes、new_punish 算。"""
     page = views.stats_page([dict(c) for c in CARDS], stats_response())
-    assert [(c["label"], c["value"]) for c in page["funnel"]] == [
-        ("被列為注意股", 30), ("聽牌過", 8), ("被處置", 5), ("30 個交易日內第二次處置", 1)]
-    assert page["one_outcome"]["rate"] == 40 and page["one_outcome"]["few"]   # 4／10 次，不到 20 次
-    o = page["outcomes"]
-    assert (o["during"]["median"], o["during"]["n"], o["after"]["n"], o["excluded"]) == ("−8.5%", 2, 1, 1)
-    assert o["versus"]["n"] == 2   # 和大盤比：股價、指數都有的兩次
-    assert o["during"]["lean"] == "漲跌差不多" and o["after"]["lean"] == "多半上漲"   # 一句結論的說法
-    c = page["clauses"]
-    assert (c["first"]["no"], c["first"]["count"], c["total"], c["all"]) == (1, 4, 5, 6)   # all＝期間內公布的處置 6 次
-    assert [r["no"] for r in c["top"]] == [1, 2, 3, 4] and [r["no"] for r in c["rest"]] == [6]   # 0 次的不列進「其他」
-    assert c["top_path"]["key"] == "streak3"
-    assert page["punish_now"] == 0 and page["punish_avg"] == 18 / 16   # 11/16 那週沒有新增；8/03～11/16 共 16 週
+    one = page["one"]
+    assert (one["episodes"], one["punished"], one["missed"], one["rate"], one["tenths"], one["few"]) == (10, 4, 6, 40, 4, True)
+    m = page["moves"]
+    assert (m["punished"]["text"], m["punished"]["word"], m["punished"]["n"], m["punished"]["down_tenths"]) == ("▼15.0%", "跌 15.0%", 3, 10)
+    assert (m["missed"]["text"], m["missed"]["n"], m["missed"]["down"]) == ("▲3.0%", 5, 1)   # 還沒到第 10 天的不算
+    assert (m["taiex"]["text"], m["taiex"]["n"]) == ("▲1.0%", 3)   # 和後來被處置的同一段時間
+    assert [m[k]["width"] for k in ("punished", "missed", "taiex")] == [50.0, 10.0, 3.3]   # 最長那根佔滿半邊
+    assert m["versus_missed"] == "比沒被處置的（漲 3.0%）多跌約 18.0 個百分點"
+    assert page["punish_now"] == 0 and page["punish_avg"] == 18 / 15   # 11/16 那週沒有新增；8/10～11/16 共 15 週
+    assert page["punish_compare"] == "少"   # 下一個交易日 11/23 已經是下一週：這週過完了
+
+
+def test_stats_general_numbers():
+    """一般的統計：概況、處置期間和出關後的平均漲跌（和大盤比）、最常被處置的股票、各產業。"""
+    page = views.stats_page([dict(c) for c in CARDS], stats_response())
+    assert page["totals"]["listed_rate"] == 25 and page["totals"]["second_punishments"] == 3
+    pm = page["punish_moves"]
+    assert (pm["during"]["text"], pm["during"]["n"], pm["during"]["down"]) == ("▲5.0%", 3, 1)
+    assert (pm["during_taiex"]["text"], pm["after"]["text"], pm["after"]["n"], pm["after_taiex"]["text"]) == ("▲2.0%", "▲2.5%", 2, "▼1.0%")
+    assert (pm["versus_during"], pm["versus_after"], pm["excluded"]) == ("比大盤多漲約 3.0 個百分點", "比大盤多漲約 3.5 個百分點", 1)
+    assert [(s["stock_name"], s["width"]) for s in page["top_stocks"]] == [("聯茂", 100.0), ("冠西電", 66.7)]
+    assert [(r["name"], r["width"]) for r in page["industries"]] == [("電子零組件業", 100.0), ("半導體業", 50.0)]
+
+
+def test_history_without_results_does_not_break():
+    """還沒有任何結果：比例都是 0、不會除以 0；沒有股價的組為 None。"""
+    stats = {**stats_response(), "episodes": [], "punish_returns": [], "top_punished": [], "industries": [],
+             "totals": {**stats_response()["totals"], "listed_stocks": 0, "listed_punished": 0}}
+    page = views.stats_page([dict(c) for c in CARDS], stats)
+    assert (page["one"]["episodes"], page["one"]["rate"], page["one"]["few"]) == (0, 0, False)
+    assert page["moves"]["punished"] is None and page["moves"]["versus_missed"] is None
+    assert page["punish_moves"]["during"] is None and page["totals"]["listed_rate"] == 0
 
 
 def test_stats_page_without_next_trading_days_does_not_break():
-    stats = {**stats_response(), "next_trading_days": [], "daily": [], "new_punish": []}
+    stats = {**stats_response(), "next_trading_days": [], "new_punish": []}
     page = views.stats_page([dict(c) for c in CARDS], stats)
     assert page["next_day"] is None and [t["count"] for t in page["tomorrow"]] == [0, 0, 0]
     assert page["punish_now"] == 0 and page["punish_avg"] == 0   # 沒有處置的週也算，平均 0
@@ -177,16 +198,3 @@ def test_manual_matching_is_not_counted_as_second_punishment():
     card = {"trade_date": day, "period_start": day, "period_end": datetime.date(2026, 11, 26), "measure_type": "人工管制撮合"}
     assert views.filters_of(card) == set()
     assert views.filters_of({**card, "measure_type": "第二次處置"}) == {"round2"}
-
-
-def test_clause_block_without_any_clause_does_not_claim_zero():
-    """查得到處置、卻查不到任何一款（資料缺）：不寫「0 次是因為…」。"""
-    page = views.clause_rows({"total": 3, "by_clause": [], "paths": []})
-    assert page["first"] is None and page["top_path"] is None
-
-
-def test_funnel_bar_never_overflows():
-    """聽牌過可能比被列注意多（期間開始前被列、期間內才聽牌）：長條最多畫滿那一格。"""
-    cells = views.funnel({"listed_stocks": 10, "one_stocks": 12, "punished_stocks": 3, "second_stocks": 1})
-    assert max(c["width"] for c in cells) == 100.0
-

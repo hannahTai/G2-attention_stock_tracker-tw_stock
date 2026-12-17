@@ -270,19 +270,18 @@ def test_stats_queries_on_a_small_market(db):
         assert queries.next_trading_days(conn, day, count=3) == [datetime.date(2026, 11, 9), datetime.date(2026, 11, 11),
                                                                  datetime.date(2026, 11, 12)]   # 跳過 11/10 休市；11/11 開始交易日照算
         assert queries.first_full_history_day(conn) is None              # 資料不到 30 個營業日
-        daily = {r["trade_date"]: r for r in queries.daily_counts(conn, days[0], day)}
-        assert (daily[day]["listed"], daily[day]["clause13"]) == (1, 1)   # 只有 6533；0050 不是上市公司
-        assert daily[days[3]]["one"] == 1                                 # 11/05 連 2 日：聽牌
-        trigger = queries.trigger_clauses(conn, days[0], day)
-        assert trigger["total"] == 1                                      # 一次處置算一次（以前是計入的三天各一筆）
-        assert {r["clause"]: r["count"] for r in trigger["by_clause"]} == {1: 1, 13: 1}
-        assert trigger["paths"] == [{"path": "streak3", "count": 1}]       # 走連 3 日達標
-        assert queries.one_outcomes(conn, days[0], day) == {"episodes": 1, "punished": 1}   # 11/05 聽牌一段，隔天被處置
-        assert queries.new_punish(conn, days[0], day, "week") == [{"period_start": datetime.date(2026, 11, 9), "count": 1}]
-        assert queries.new_punish(conn, days[0], day, "day") == [{"period_start": datetime.date(2026, 11, 9), "count": 1}]
-        assert queries.state_totals(conn, days[0], day) == {"listed_stocks": 1, "clause13_stocks": 1, "punished_stocks": 1,
-                                                            "punishments": 1, "second_stocks": 0, "one_stocks": 1}
-        # 6533：被列注意 3 天（最後一天也列第 13 款）、11/05 聽牌、11/06 公布處置；0050 不是上市公司
+        near = queries.episodes(conn, days[0], day)
+        assert [(e["stock_id"], e["first_day"], e["punished"]) for e in near] == [("6533", days[3], True)]   # 11/05 聽牌，隔天公布處置
+        assert queries.new_punish(conn, days[0], day) == [{"period_start": datetime.date(2026, 11, 9), "count": 1}]
+        # 6533：被列注意 3 天、11/06 公布處置；0050 不是上市公司。規則引擎只算了 11/05、11/06 兩天：平均每天 3／2 檔
+        assert queries.state_totals(conn, days[0], day) == {"listed_stocks": 1, "daily_listed": 1.5, "listed_punished": 1,
+                                                            "punished_stocks": 1, "punishments": 1, "second_punishments": 0}
+        assert queries.top_punished(conn, days[0], day) == [{"stock_id": "6533", "stock_name": "6533", "count": 1,
+                                                            "last_start": datetime.date(2026, 11, 9),
+                                                            "last_end": datetime.date(2026, 11, 13)}]
+        # 半導體業現在有 2 家上市公司（2302 已下市不算）
+        assert queries.punish_by_industry(conn, days[0], day) == [{"industry_code": "24", "punishments": 1, "stocks": 1,
+                                                                   "companies": 2}]
 
 
 
@@ -315,6 +314,40 @@ def test_punish_returns_with_taiex_and_next_punishment(db):
     assert (tsmc["end_date"], float(tsmc["end_close"]), float(tsmc["end_taiex"])) == (days[2], 520, 20200)   # 11/05 沒成交
     assert (tsmc["after5_date"], float(tsmc["after5_close"]), float(tsmc["after5_taiex"])) == (days[8], 580, 20800)
     assert not tsmc["next_within5"]
+
+
+def test_episodes_group_one_step_days_and_price_after_ten_days(db):
+    """每一段聽牌（直接寫 app_progress，不跑規則引擎）：
+    A：11/03 差 2、11/04 聽牌、11/05 差 2、11/06 差 3 → 聽牌一段，沒被處置（差 2 的日子不算）；
+       聽牌第一天 11/04 收盤 102 → 之後第 10 個交易日 11/18 收盤 112，同兩天的加權指數 20200 → 21200。
+    B：11/23、11/24 聽牌，11/25 公布處置 → 被處置；第 10 個交易日還沒到。
+    C：最後一天 11/27 才聽牌：還不知道結果，不列。"""
+    days = list(pd.bdate_range("2026-11-02", "2026-11-27").date)
+    left = {"A": [3, 2, 1, 2, 3], "B": [None] * 14 + [3, 1, 1], "C": [None] * 19 + [1]}
+    with db.begin() as conn:
+        run = lambda sql, rows: conn.execute(sqlalchemy.text(sql), rows)   # noqa: E731
+        run("INSERT INTO stage_trading_day (trade_date, is_trading, taiex_index) VALUES (:d, TRUE, :t)",
+            [{"d": d, "t": 20000 + i * 100} for i, d in enumerate(days)])
+        run("INSERT INTO stage_company (company_id, short_name, full_name, industry_code, snapshot_date) "
+            "VALUES (:c, :c, :c, '24', '2026-11-02')", [{"c": c} for c in left])
+        run("INSERT INTO stage_stock_price (trade_date, stock_id, stock_name, close_price, price_change) VALUES (:d, 'A', 'A', :p, 0)",
+            [{"d": d, "p": 100 + i} for i, d in enumerate(days)])
+        run("INSERT INTO stage_punish (announce_date, stock_id, stock_name, trigger_condition, period_start, period_end, "
+            "measure_type, content, has_star_mark) VALUES (:a, 'B', 'B', '連續三次', :s, :e, '第一次處置', '', FALSE)",
+            [{"a": days[17], "s": days[18], "e": days[19]}])
+        rows = [{"d": days[i], "s": stock, "steps": steps}
+                for stock, values in left.items() for i, steps in enumerate(values) if steps is not None]
+        run("INSERT INTO app_progress (trade_date, stock_id, count_start, streak3, streak5, in10, in30, "
+            "steps_left, has_full_history, process_date) VALUES (:d, :s, :d, 0, 0, 0, 0, :steps, TRUE, :d)", rows)
+        run("INSERT INTO app_progress (trade_date, stock_id, count_start, streak3, streak5, in10, in30, has_full_history, "
+            "process_date, punished_by) VALUES (:d, 'B', :d, 3, 0, 0, 0, TRUE, :d, 'in30')", [{"d": days[17]}])   # 11/25 達標
+    with db.connect() as conn:
+        near = queries.episodes(conn, days[0], days[-1])
+    assert [(e["stock_id"], e["first_day"], e["punished"]) for e in near] == [("A", days[2], False), ("B", days[15], True)]
+    a, b = near[0], near[1]
+    assert (a["first_close"], a["day10"], a["close10"], a["first_taiex"], a["taiex10"]) == (102, days[12], 112, 20200, 21200)
+    assert b["close10"] is None and b["day10"] is None   # 第 10 個交易日還沒到
+
 
 # ---------- analyze 算之前的檢查：往前 30 個營業日都要有資料 ----------
 def test_analyze_needs_every_day_in_window(db):

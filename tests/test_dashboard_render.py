@@ -444,13 +444,14 @@ def stats_page(requested: datetime.date | None = None, stats: dict | None = None
 
 
 def test_stats_page_has_two_tabs_drawn_one_at_a_time():
-    """兩個分頁：未來幾日（明天交易限制、未來出關日程）、歷史統計（三個重點的圖在前，其他收起來；三張 SVG 圖），一次只畫一個。"""
+    """兩個分頁：未來幾日（明天交易限制、未來出關日程）、歷史統計（三個問題依序：會不會被處置、聽牌之後股價、最近多不多；
+    一張 SVG 圖），一次只畫一個。"""
     future, history = stats_page(part="future"), stats_page()
     assert all(f'id="{i}-title"' in future for i in ("tomorrow", "release")) and 'id="history-group"' not in future
-    ids = ["history", "one", "outcome", "punish", "clause"]
+    ids = ["history", "chance", "move", "punish"]
     positions = [history.index(f'id="{i}-title"') for i in ids]
     assert positions == sorted(positions) and 'id="tomorrow-title"' not in history
-    assert history.count('<svg class="chart') == 3
+    assert history.count('<svg class="chart') == 1
     assert 'aria-current="page"><span class="k">NEXT</span>未來幾日' in future
     assert 'aria-current="page"><span class="k">HIST</span>歷史統計' in history
     assert 'href="?view=stats&amp;date=20261120&amp;part=history" data-swap="stats-body page-nav stats-head"' in future
@@ -458,17 +459,16 @@ def test_stats_page_has_two_tabs_drawn_one_at_a_time():
 
 
 def test_stats_page_links_go_to_the_right_places():
-    """明日交易限制連到卡片牆的同名分頁；歷史期間、每日／每週是換網址，帶著其他參數，預設值不寫。"""
+    """明日交易限制點開列出股票、連到個股頁；歷史統計固定新制以來，沒有期間、每日／每週的切換。"""
     future = stats_page(part="future")
     tomorrow = future.split('id="tomorrow-title"')[1].split("</section>")[0]
     assert "view=wall" not in tomorrow   # 明日交易限制點開列出股票，不跳去卡片牆
     assert 'href="?stock=4444&amp;date=20261120&amp;from=stats">丁公司' in tomorrow   # 即將處置：丁公司，連到個股頁
-    page = stats_page(stats={**stats_response(), "history": "60"})
     assert "tab=leave_tomorrow" not in future   # 明日出關在出關日程的第一列，不另外一格
-    assert 'href="?view=stats&amp;date=20261120&amp;part=history"' in page   # 近 30 個交易日、每週是預設，不寫
-    assert 'href="?view=stats&amp;date=20261120&amp;part=history&amp;history=60&amp;period=day"' in page
-    assert 'aria-current="page">近 60 個交易日' in page and 'class="on" aria-current="true">每週' in page
     assert "日</a>" not in future.split('id="release-title"')[1].split("</section>")[0]   # 出關日程沒有 2／3／5 日的切換
+    history = stats_page().split('id="history-group"')[1]
+    assert "history=" not in history and "period=" not in history and 'class="seg"' not in history
+    assert '<span class="mono">08/10～11/20</span>（新制以來）' in history and 'class="period"' not in history
 
 
 def test_release_rows_open_to_list_the_stocks():
@@ -481,38 +481,40 @@ def test_release_rows_open_to_list_the_stocks():
 
 
 def test_stats_insights_state_numbers_only():
-    """歷史統計：最上面三個重點（大數字＋一句白話，點了跳到那塊的圖）；漏斗收起來（都是幾檔）；
-    只陳述數字，不用統計術語、不寫「筆」。"""
+    """歷史統計：最上面三個重點（大數字＋一句比較，點了跳到那一塊）；
+    只陳述數字和次數，不用統計術語、不寫「筆」、不給建議。"""
     page = stats_page()
-    history = page.split('id="history-group"')[1]
+    history = page.split('id="history-group"')[1].split("<footer")[0]   # 頁尾的免責聲明另外寫
+    assert 'class="intro"' not in history   # 沒有開場說明
     keys = history.split('<ol class="keys"')[1].split("</ol>")[0]
-    assert [re.sub(r"<.*?>", "", k) for k in re.findall(r'<b class="key-n.*?</b>', keys)] == ["40%", "▼8.5%", "0 次"]
-    assert [h for h in re.findall(r'href="#(\w+)-title"', keys)] == ["one", "outcome", "punish"]
-    assert "每 10 次聽牌，約 <b>4</b> 次最後被處置" in keys and "一半的處置，期間跌超過這個幅度" in keys
-    assert "本週（到 11/20）新增處置；平均每週 <b>1.1</b> 次" in keys
-    assert history.index('<ol class="keys"') < history.index('id="one-title"')
-    funnel = history.split('<ol class="funnel')[1].split("</ol>")[0].split('">', 1)[1]
-    assert [re.sub(r"<.*?>", "", x) for x in re.findall(r'<span class="fn-v">.*?</span></span>', funnel)] == ["30檔", "8檔", "5檔", "1檔"]
-    assert funnel.index("被列為注意股") < funnel.index("聽牌過") < funnel.index("被處置") < funnel.index("第二次處置")
-    body = history.split("名詞與算法")[0]   # 術語只能出現在最下面的名詞與算法
-    for word in ("中位數", "95%", "信賴區間", "顯著", "超額報酬", "筆", "平均每天", "可能範圍"):
-        assert word not in body, word
-    assert "會漲" not in page and "推薦" not in page and "主因" not in page
+    assert [re.sub(r"<.*?>", "", k) for k in re.findall(r'<b class="key-n.*?</b>', keys)] == ["40%", "▼15.0%", "0 次"]
+    assert [h for h in re.findall(r'href="#(\w+)-title"', keys)] == ["chance", "move", "punish"]
+    assert "每 10 次聽牌，約 <b>4</b> 次最後被處置</span>" in keys
+    assert "後來被處置的，平均跌 15.0%；沒被處置的平均漲 3.0%" in keys
+    assert "本週（到 11/20）新增處置；平均每週 <b>1.2</b> 次" in keys
+    for word in ("中位數", "一半", "95%", "信賴區間", "顯著", "超額報酬", "筆", "可能範圍", "名詞與算法",
+                 "差 2 次", "連續 3 天", "10 天內 6 次"):   # 不寫術語，也不再依路分
+        assert word not in history, word
+    assert all(word not in history for word in ("會漲", "推薦", "主因", "建議", "避開"))
 
 
-def test_stats_page_folds_everything_but_the_three_key_charts():
-    """重點以外的（原因、漏斗、每天的變化、名詞與算法）都收起來；打開的只有三個重點的圖。"""
+def test_stats_page_drops_blocks_that_do_not_help_decide():
+    """拿掉一般投資人用不到的：被處置的原因（各款）、漏斗、每天的變化；也沒有收起來的區塊。"""
     history = stats_page().split('id="history-group"')[1]
-    folds = re.findall(r'<details class="block fold[^"]*">\s*<summary><h3[^>]*>(.*?)</h3>', history)
-    assert folds == ["被處置的股票，多半因為什麼？", "期間內有幾檔：從被列注意到第二次處置", "每天的變化", "名詞與算法"]
-    assert "產業" not in history   # 各產業和平均都差不多，沒有意義，拿掉了
-    assert "可能範圍 17–69%（次數少，比例不太準）" in history.split("名詞與算法")[1]   # 附註都搬到名詞與算法
+    for gone in ("多半因為什麼", "期間內有幾檔", "每天的變化", "<details"):
+        assert gone not in history, gone
 
 
-def test_daily_punish_period():
-    page = stats_page(stats={**stats_response(), "period": "day", "new_punish": [{"period_start": DAY, "count": 2}]})
-    keys = page.split('<ol class="keys"')[1].split("</ol>")[0]
-    assert '<b class="key-n mono">2<span class="key-u"> 次</span></b>' in keys and "當天（到 11/20）新增處置" in keys
+def test_weekly_punish_compares_this_week_with_the_average():
+    """最近處置股多不多：本週和平均每週比；本週還沒過完、又還沒超過平均時不說少。"""
+    block = stats_page().split('id="punish-title"')[1].split("</section>")[0]
+    assert "本週新增處置 <b>0</b> 次，比平均每週 <b>1.2</b> 次少。" in block
+    unfinished = {**stats_response(), "next_trading_days": [datetime.date(2026, 11, 19)]}   # 下一個交易日還在這週（假的）
+    block = stats_page(stats=unfinished).split('id="punish-title"')[1].split("</section>")[0]
+    assert "本週新增處置 <b>0</b> 次，本週還沒過完（平均每週 <b>1.3</b> 次）。" in block
+    busy = {**stats_response(), "new_punish": stats_response()["new_punish"] + [{"period_start": datetime.date(2026, 11, 16), "count": 9}]}
+    block = stats_page(stats=busy).split('id="punish-title"')[1].split("</section>")[0]
+    assert "本週新增處置 <b>9</b> 次，比平均每週 <b>1.8</b> 次多。" in block
 
 
 def test_nav_switches_between_wall_and_stats_and_keeps_the_date():
@@ -532,29 +534,24 @@ def test_glossary_explains_day_trading_and_margin():
 
 
 def test_chart_points_show_a_tip_card_on_tap():
-    """每天一塊點得到（tabindex="-1"，不是 Tab 停點）的區域，裡面有說明卡片：日期＋每條線的名稱和數字。"""
+    """每週一塊點得到（tabindex="-1"，不是 Tab 停點）的區域，裡面有說明卡片：那週的日期＋新增處置幾次。"""
     page = stats_page()
-    point = page.split('<g class="pt" tabindex="-1" aria-label="11/20：注意股 4 檔、當沖太多 5 檔">')[1].split("</g></g>")[0]
-    assert '<text class="tip-date"' in point and "11/20（週五）" in point
-    assert '<text class="tip-row"' in point and ">注意股</text>" in point and '>4</text>' in point
+    point = page.split('<g class="pt" tabindex="-1" aria-label="08/17那週：新增處置 6 次">')[1].split("</g></g>")[0]
+    assert '<text class="tip-date"' in point and "08/17～08/21" in point
+    assert '<text class="tip-row"' in point and ">新增處置</text>" in point and ">6</text>" in point
     assert 'tabindex="0"' not in page.split("<main")[1]   # 圖上不是 Tab 停點
     assert "<title>" not in page.split("<body>")[1]   # 圖裡不用瀏覽器內建的小提示
 
 
-def test_history_switches_swap_the_section_without_reloading():
-    """歷史期間、每日／每週的切換：連結上有 data-swap（stats.js 只換掉歷史統計那一塊），沒有 JavaScript 時照樣是一般連結。"""
+def test_tabs_swap_the_section_without_reloading():
+    """兩個分頁的切換：連結上有 data-swap（stats.js 只換掉那一塊），沒有 JavaScript 時照樣是一般連結。"""
     page = stats_page()
-    assert 'id="history-group"' in page and page.count('data-swap="history-group page-nav stats-head"') == 5   # 3 個期間＋每日、每週
     assert page.count('data-swap="stats-body page-nav stats-head"') == 2   # 兩個分頁
+    assert "history-group page-nav" not in page   # 歷史統計裡沒有其他切換
     assert '<script src="/static/stats.js' in page
     assert "stats.js" not in overview()   # 其他頁不載入 stats.js
 
 
-def test_daily_charts_are_folded_without_legend_pills():
-    """每天的變化收在 <details>（預設收起）：兩張折線圖，線尾寫名稱，不另外放圖例開關、數字卡。"""
-    fold = stats_page().split("<summary><h3>每天的變化</h3></summary>")[1].split("</details>")[0]
-    assert fold.count('<svg class="chart') == 2 and 'class="end k-amber"' in fold and 'class="end k-accent"' in fold
-    assert "lg-seal" not in fold and "mini-stats" not in fold
 def test_home_page_puts_the_wall_stocks_in_its_data():
     """首頁：報價牆的股票（卡片牆列出的那些）放在 #home-data 給 home.js；導覽列標首頁、連到卡片牆的分頁。"""
     page = render.home_html({"trade_date": DAY, "cards": [dict(c) for c in CARDS]}, [DAY, DAY - datetime.timedelta(days=1)])
@@ -591,31 +588,59 @@ def test_stock_page_draws_the_price_chart_only_with_prices():
     assert page.index("<h3>股價走勢") < page.index("<h3>離處置還差幾次")
 
 
-def test_outcome_block_shows_price_moves_after_punishment():
-    """處置之後：一句結論（處置期間、結束後 5 個交易日各是多半上漲／下跌／差不多）、兩條漲跌長條、和大盤比一句；
-    一半的處置跌超過 8.5% 在最上面的重點；5 天內又被處置的那次不算進結束後（寫在名詞與算法）。"""
-    page = stats_page()
-    block = page.split('id="outcome-title"')[1].split("</section>")[0]
-    assert "處置期間<b>漲跌差不多</b>（2 次裡 1 次上漲）；處置結束後 5 個交易日<b>多半上漲</b>（1 次裡 0 次下跌）。" in block
-    assert block.count('<div class="split ud"') == 2 and "hist" not in block and "hero" not in block
-    assert '<i class="ud-up" style="width: 50.0%">' in block and '上漲 <b class="mono">1</b> 次' in block
-    assert "處置期間和同一段時間的大盤（加權指數）比：<b>1</b>／2 次比大盤好。" in block
-    assert "另 1 次結束後 5 天內又被處置" in page.split("名詞與算法")[1]
+def test_chance_block_splits_punished_and_missed():
+    """聽牌之後會不會被處置：一句話＋一條長條分兩段（被處置、沒被處置），次數少的另外說。"""
+    block = stats_page().split('id="chance-title"')[1].split("</section>")[0]
+    assert "聽牌的 <b>10</b> 次裡，<b>4</b> 次最後被處置（40%），也就是每 10 次約 4 次。次數還少，比例不太準。" in block
+    assert '<i class="split-yes" style="width: 40%">' in block
+    assert [re.sub(r"<.*?>", "", k) for k in re.findall(r'<span class="split-k[^"]*">(.*?)</span>(?=<span|</span>)', block)] == [
+        "被處置 4 次", "沒被處置 6 次"]
 
 
-def test_one_outcome_block_is_a_split_bar():
-    block = stats_page().split('id="one-title"')[1].split("</section>")[0]
-    assert '<i class="split-yes" style="width: 40.0%">' in block and "沒被處置 <b class=\"mono\">6</b> 次" in block
-    assert "可能範圍" not in block   # 附註在名詞與算法
+def mv_rows(block: str) -> list[tuple]:
+    """平均漲跌的每一列：(名稱, 長條方向, 寬度, 平均, 幾次裡幾次跌)。"""
+    row = (r'<span class="mv-label">(.*?)</span>\s*<span class="mv-track"[^>]*><i class="(\w+)" style="width: ([\d.]+)%"></i></span>\s*'
+           r'<span class="mv-val"><b[^>]*>(.*?)</b><span class="hb-sub">(.*?)</span>')
+    return re.findall(row, block)
 
 
-def test_clause_block_uses_plain_words():
-    """被處置多半因為什麼：白話在前、款次小字；前 4 款，其他收起來；四條路都列；n／N 寫查得到原因的有幾次。"""
-    block = stats_page().split('id="clause-title"')[1].split("</section>")[0]
-    assert '近幾天漲跌太多<span class="hb-hint">第 1 款</span>' in block and "<summary>其他 1 款</summary>" in block
-    assert all(p in block for p in ("連續 3 天", "連續 5 天", "10 天內 6 次", "30 天內 12 次"))
-    assert "5 次處置裡，<b>4</b> 次是因為「近幾天漲跌太多」" in block and "最常見是連續 3 天被列注意" in block
-    assert "6 次處置裡 5 次查得到原因" in block
+def test_move_block_compares_averages_with_the_market():
+    """聽牌之後 10 個交易日：一句結論（平均漲跌＋10 次裡約幾次下跌、和沒被處置的比、大盤），
+    三條以 0 為中線的平均漲跌長條（跌往左、漲往右，最長那根佔滿半邊）。"""
+    block = stats_page().split('id="move-title"')[1].split("</section>")[0]
+    assert ("後來被處置的平均<b>跌 15.0%</b>（10 次裡約 10 次下跌），比沒被處置的（漲 3.0%）多跌約 18.0 個百分點；"
+            "那幾段時間大盤平均漲 1.0%。") in block
+    assert mv_rows(block) == [("後來被處置", "down", "50.0", "▼15.0%", "3 次裡 3 次跌"),
+                              ("沒被處置", "up", "10.0", "▲3.0%", "5 次裡 1 次跌"),
+                              ("同一段時間的大盤", "up", "3.3", "▲1.0%", "3 次裡 0 次跌")]
+    assert "← 平均跌" in block and "還沒過 10 個交易日的不算" in block
+
+
+def test_general_stats_below_the_three_questions():
+    """三個問題下面：其他統計（概況、處置期間和出關後的股價、最常被處置的股票、產業），都直接打開。"""
+    history = stats_page().split('id="history-group"')[1]
+    order = ["one-title", "chance-title", "move-title", "punish-title", "general-title", "overview-title", "punish-move-title",
+             "top-title", "industry-title"]
+    assert [history.index(f'id="{i}"') for i in order] == sorted(history.index(f'id="{i}"') for i in order)
+    facts = history.split('<ul class="tally">')[1].split("</ul>")[0]
+    assert [re.sub(r"<.*?>", "", n) for n in re.findall(r'<b class="fact-n.*?</b>', facts)] == ["40 檔", "18 次", "3 次", "25%"]
+    assert "平均每個交易日 <b>12.5</b> 檔" in facts and "40 檔裡 <b>10</b> 檔" in facts
+    block = history.split('id="punish-move-title"')[1].split("</section>")[0]
+    assert ("處置期間平均<b>漲 5.0%</b>（10 次裡約 3 次下跌），比大盤多漲約 3.0 個百分點；"
+            "出關後 5 個交易日平均<b>漲 2.5%</b>（10 次裡約 5 次下跌），比大盤多漲約 3.5 個百分點。") in block
+    assert [r[0] for r in mv_rows(block)] == ["處置股", "大盤（加權指數）", "處置股", "大盤（加權指數）"]
+    assert "5 天內又被處置的 1 次不算" in block
+
+
+def test_top_stocks_link_to_the_stock_page_and_industries_show_company_counts():
+    """最常被處置的股票：名稱連到個股頁（從下方拉出）、幾次、最近一次；產業：名稱、幾次、幾檔／共幾家。"""
+    history = stats_page().split('id="history-group"')[1]
+    top = history.split('id="top-title"')[1].split("</section>")[0]
+    assert '<a href="?stock=6213&amp;date=20261120&amp;from=history">聯茂<span class="code">6213</span></a>' in top
+    assert re.sub(r"<.*?>", "", top.split('<span class="hb-val">')[1].split("</li>")[0]).split() == ["3", "次最近", "11/10～11/16"]
+    industry = history.split('id="industry-title"')[1].split("</section>")[0]
+    assert re.findall(r'<span class="hb-label">(.*?)</span>', industry) == ["電子零組件業", "半導體業"]
+    assert "4 檔／共 104 家" in industry
 
 
 def test_price_chart_includes_the_selected_day_even_if_the_calendar_lags():

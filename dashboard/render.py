@@ -118,12 +118,14 @@ def home_html(data: dict, dates: list[datetime.date], requested: datetime.date |
 def stock_html(detail: dict, requested: datetime.date | None = None, back_params: dict | None = None, embed: bool = False,
                source: str = "") -> str:
     """個股頁。detail 是 API /stocks/{stock_id} 的回應；back_params 是從總覽帶來的 tab、only、q（「回卡片牆」用）。
-    embed：放在卡片牆的下方面板裡（?embed=1），不畫標題列、頁尾和「回卡片牆」。source：從哪裡點進來，返回連結回那裡（home＝首頁、stats＝未來幾日，其他＝卡片牆）。"""
+    embed：放在卡片牆的下方面板裡（?embed=1），不畫標題列、頁尾和「回卡片牆」。source：從哪裡點進來，返回連結回那裡（home＝首頁、stats＝未來幾日、history＝歷史統計，其他＝卡片牆）。"""
     page = views.stock_page(detail)
     if source == "home":
         back_query, back_label = urllib.parse.urlencode({"date": ymd(page["day"])}), "回首頁"
     elif source == "stats":
         back_query, back_label = urllib.parse.urlencode({"view": "stats", "date": ymd(page["day"])}), "回未來幾日"
+    elif source == "history":
+        back_query, back_label = urllib.parse.urlencode({"view": "stats", "date": ymd(page["day"]), "part": "history"}), "回歷史統計"
     else:
         back_query, back_label = view_query({"date": ymd(page["day"]), **(back_params or {})}), "回卡片牆"
     return render("stock.html", notice=notice_text(requested, page["day"]), back_query=back_query, back_label=back_label,
@@ -135,13 +137,12 @@ def stats_html(cards: dict, stats: dict, dates: list[datetime.date], requested: 
     """統計頁。cards 是 API /cards 的回應（明日交易限制、未來出關日程用），stats 是 /stats 的回應，dates 是 /dates 的回應。"""
     page = views.stats_page(cards["cards"], stats)
     date = ymd(page["day"])
-    current = {"view": "stats", "date": date, "part": part, "history": page["history"], "period": page["period"]}
+    current = {"view": "stats", "date": date, "part": part}
 
     def stats_query(**changes) -> str:
-        """統計頁目前的參數，只換掉指定的（交易日、分頁、歷史期間、每日／每週）；預設值（未來幾日、近 30 個交易日、每週）不寫。"""
+        """統計頁目前的參數，只換掉指定的（交易日、分頁）；預設值（未來幾日）不寫。"""
         params = {**current, **changes}
-        defaults = {"part": "future", "history": "30", "period": "week"}
-        return urllib.parse.urlencode({k: v for k, v in params.items() if defaults.get(k) != v})
+        return urllib.parse.urlencode({k: v for k, v in params.items() if not (k == "part" and v == "future")})
 
     return render("stats.html", notice=notice_text(requested, page["day"]), current_view="stats", part=part, parts=views.PARTS,
                   dates=picker_dates(dates, page["day"]),

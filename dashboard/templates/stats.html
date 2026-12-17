@@ -3,16 +3,13 @@
 
 {# 統計頁（?view=stats）。兩個分頁（?part=future／history，一次只畫一個）：
    「明日與未來幾日」（放上面、比較重）：明日交易限制（處置中、即將處置、聽牌，和卡片牆的分頁同名同色，點開列出股票）＋未來出關日程
-   「歷史統計」（期間可選近 30、60 個交易日或新制以來）：一句說明＋本週新增處置 → 一排漏斗（被列注意 → 聽牌過 → 被處置 → 第二次處置，都是幾檔）
-   → 聽牌之後會不會被處置 → 被處置後股價怎麼走 → 被處置多半因為什麼 → 哪個產業比較容易被處置 → 最近處置股多不多（每日／每週）
-   → 每天的變化、名詞與算法（都收起來）。
-   每一塊：標題是讀者會問的問題 → 圖 → 答案（一個大數字＋一句白話，最多兩個粗體數字）→ 一行附註；條文（第 N 款）用小灰字放括號。
-   檔＝股票、次＝事件；漲跌一位小數、帶正負號或 ▲▼，漲紅跌綠。定義和算法只放最下面「名詞與算法」。
-   資料都在 views.stats_page()、圖的座標在 charts.py；長條、直方圖都是 CSS（不用 JavaScript）。
-   換網址的切換：?history=30／60／all（歷史統計的期間）、?period=day／week（新增處置）。static/stats.js 在背景抓新的頁面、
-   只換掉 data-swap 寫的那幾塊（空白隔開），不整頁重新載入；沒有 JavaScript 時照樣是一般連結。
-   分頁在標題列（base.html 的 #page-nav：卡片牆／未來幾日／歷史統計）；換期間、分頁時 #page-nav 和交易日選單（#stats-head）也一起換，
-   連結才會帶著新的參數。 #}
+   「歷史統計」（8/10 新制以來）：給一般投資人看，回答三個問題，每個都附比較的對象：三格重點 → 聽牌之後會不會被處置 → 聽牌之後股價怎麼走（後來被處置的、沒被處置的、同期大盤）
+   → 最近處置股多不多（每週直條圖＋平均線）；下面是一般的統計：概況 → 處置期間和出關後的股價 → 最常被處置的股票 → 各產業被處置幾次。
+   漲跌都寫平均＋10 次裡約幾次下跌。只陳述過去的數字和次數，不推論以後會怎樣、不給建議。
+   檔＝股票、次＝事件；漲跌一位小數、帶 ▲▼，漲紅跌綠。
+   資料都在 views.stats_page()、圖的座標在 charts.py；長條都是 CSS（不用 JavaScript）。
+   分頁在標題列（base.html 的 #page-nav：卡片牆／未來幾日／歷史統計）；static/stats.js 在背景抓新的頁面、
+   只換掉 data-swap 寫的那幾塊，不整頁重新載入；換分頁時 #page-nav 和交易日選單（#stats-head）也一起換，連結才會帶著新的參數。 #}
 
 {% block title %}統計・注意股，還差幾步？{% endblock %}
 
@@ -76,134 +73,157 @@
 {% else %}
 
 <section class="group group-history" id="history-group" aria-labelledby="history-title">
-  {# 期間的切換做成和卡片牆一樣的分頁（底線標目前那個），實際日期放在右邊；分頁已經寫「歷史統計」，標題文字留給讀螢幕軟體 #}
-  <div class="group-head tabbed">
-    <nav class="tabs plain" aria-label="歷史統計的期間">
-      {% for key, name in histories.items() %}<a href="?{{ stats_query(history=key) }}" data-swap="history-group page-nav stats-head" {% if key == history %}aria-current="page"{% endif %}>{{ name }}</a>{% endfor %}
-    </nav>
-    <h2 class="group-title" id="history-title"><span class="sr-only">歷史統計，</span>
-      <span class="period"><span class="k">統計區間</span><span class="mono">{{ md(history_start) }}</span><span class="dash" aria-hidden="true"></span><span class="sr-only">到</span><span class="mono">{{ md(day) }}</span></span></h2></div>
+  <h2 class="sr-only" id="history-title">歷史統計</h2>
 
-  {% set unit_now, unit_avg = ("本週", "每週") if period == "week" else ("當天", "每天") %}
-  {% set one, o, cl = one_outcome, outcomes, clauses %}
-  {# 1. 三個重點：一格一個問題、一個大數字、一句白話；點了跳到下面那一塊的圖。其他的都在下面（重點以外的收起來） #}
+  {% set m = moves %}
+  {% set pm = punish_moves %}
+  {# 平均漲跌的長條：一組一列（名稱｜以 0 為中線，漲往右紅、跌往左綠｜平均和 10 次裡約幾次下跌）；s 沒有資料的不畫 #}
+  {% macro mv_row(s, title, sub=False) -%}
+  {% if s %}
+  <li class="mv-row{% if sub %} sub{% endif %}">
+    <span class="mv-label">{{ title }}</span>
+    <span class="mv-track" role="img" aria-label="{{ title }}：平均{{ s.word }}"><i class="{{ s.tone }}" style="width: {{ s.width }}%"></i></span>
+    <span class="mv-val"><b class="mono chg {{ s.tone }}">{{ s.text }}</b><span class="hb-sub">{{ s.n }} 次裡 {{ s.down }} 次跌</span></span>
+  </li>
+  {% endif %}
+  {%- endmacro %}
+  {% macro mv_axis() -%}<li class="mv-row mv-axis" aria-hidden="true"><span></span><span class="mv-ends"><span>← 平均跌</span><span>0</span><span>平均漲 →</span></span><span></span></li>{%- endmacro %}
+
+  {# 上半：聽牌的股票後來怎麼了（三個重點＋三個問題）；下半：其他統計。兩個小標題一樣的樣子 #}
+  <h2 class="group-title subgroup-title first" id="one-title">聽牌的股票，後來怎麼了？<span class="muted"><span class="mono">{{ md(history_start) }}～{{ md(day) }}</span>（新制以來），只算上市公司</span></h2>
+
+  {# 1. 三個重點：一格一個問題、一個大數字、一句比較；點了跳到下面那一塊 #}
   <ol class="keys" aria-label="三個重點">
-    <li><a href="#one-title"><span class="key-q">聽牌之後，會被處置嗎？</span>
-      {% if one %}<b class="key-n mono">{{ one.rate }}%</b><span class="key-a">每 10 次聽牌，約 <b>{{ one.tenths }}</b> 次最後被處置</span>
-      {% else %}<b class="key-n mono">—</b><span class="key-a">期間內還沒有已知結果的聽牌</span>{% endif %}</a></li>
-    <li><a href="#outcome-title"><span class="key-q">被處置期間，股價怎麼走？</span>
-      {% if o.during %}<b class="key-n mono chg {{ o.during.half.tone }}">{{ o.during.half.text }}</b><span class="key-a">一半的處置，期間{{ o.during.half.verb }}這個幅度</span>
-      {% else %}<b class="key-n mono">—</b><span class="key-a">期間內還沒有結束的處置</span>{% endif %}</a></li>
+    <li><a href="#chance-title"><span class="key-q">聽牌之後，會被處置嗎？</span>
+      {% if one.episodes %}<b class="key-n mono">{{ one.rate }}%</b><span class="key-a">每 10 次聽牌，約 <b>{{ one.tenths }}</b> 次最後被處置</span>
+      {% else %}<b class="key-n mono">—</b><span class="key-a">還沒有已知結果的聽牌</span>{% endif %}</a></li>
+    <li><a href="#move-title"><span class="key-q">聽牌之後 {{ after_days }} 個交易日，股價怎麼走？</span>
+      {% if m.punished %}<b class="key-n mono chg {{ m.punished.tone }}">{{ m.punished.text }}</b><span class="key-a">後來被處置的，平均{{ m.punished.word }}{% if m.missed %}；沒被處置的平均{{ m.missed.word }}{% endif %}</span>
+      {% else %}<b class="key-n mono">—</b><span class="key-a">還沒有過了 {{ after_days }} 個交易日、又被處置的聽牌</span>{% endif %}</a></li>
     <li><a href="#punish-title"><span class="key-q">最近處置股多不多？</span>
-      <b class="key-n mono">{{ punish_now }}<span class="key-u"> 次</span></b><span class="key-a">{{ unit_now }}（到 {{ md(day) }}）新增處置{% if punish_avg is not none %}；平均{{ unit_avg }} <b>{{ '%.1f'|format(punish_avg) }}</b> 次{% endif %}</span></a></li>
+      <b class="key-n mono">{{ punish_now }}<span class="key-u"> 次</span></b><span class="key-a">本週（到 {{ md(day) }}）新增處置{% if punish_avg is not none %}；平均每週 <b>{{ '%.1f'|format(punish_avg) }}</b> 次{% endif %}</span></a></li>
   </ol>
-  <p class="note keys-note">聽牌＝再被列注意 1 次就會被處置；處置＝交易所限制交易（每 5 或 20 分鐘撮合一次，要先付錢或先交股票）</p>
 
-  {# 2～4：重點的圖，每塊只有 標題 → 圖 → 一句話；附註、算法都在最下面的「名詞與算法」 #}
-  <section class="block" aria-labelledby="one-title">
-    <div class="block-head"><h3 id="one-title">聽牌之後，最後真的會被處置嗎？</h3></div>
-    {% if one %}
+  {# 2. 聽牌之後會不會被處置：一句話＋一條長條分兩段（被處置 玫瑰、沒被處置 灰） #}
+  <section class="block" aria-labelledby="chance-title">
+    <div class="block-head"><h3 id="chance-title">聽牌之後，最後會被處置嗎？</h3></div>
+    {% if one.episodes %}
+    <p class="insight">聽牌的 <b>{{ one.episodes }}</b> 次裡，<b>{{ one.punished }}</b> 次最後被處置（{{ one.rate }}%），也就是每 10 次約 {{ one.tenths }} 次。{% if one.few %}次數還少，比例不太準。{% endif %}</p>
     <div class="box">
-      {# 一條長條分兩段：被處置（玫瑰）＋沒被處置（灰） #}
-      <div class="split" role="img" aria-label="{{ one.episodes }} 次聽牌：{{ one.punished }} 次被處置、{{ one.missed }} 次沒被處置">
-        <span class="split-bar"><i class="split-yes" style="width: {{ one.width }}%"></i><i class="split-no"></i></span>
+      <div class="split" role="img" aria-label="聽牌 {{ one.episodes }} 次：被處置 {{ one.punished }} 次、沒被處置 {{ one.missed }} 次">
+        <span class="split-bar"><i class="split-yes" style="width: {{ one.rate }}%"></i><i class="split-no"></i></span>
         <span class="split-keys"><span class="split-k yes">被處置 <b class="mono">{{ one.punished }}</b> 次</span><span class="split-k no">沒被處置 <b class="mono">{{ one.missed }}</b> 次</span></span>
       </div>
     </div>
-    {% else %}<p class="muted">期間內還沒有已知結果的聽牌</p>{% endif %}
+    <p class="note">連續幾天都聽牌算一次；這段時間裡或隔天公布處置就算被處置。還在聽牌、還不知道結果的不算。</p>
+    {% else %}<p class="muted">還沒有已知結果的聽牌</p>{% endif %}
   </section>
 
-  {# 漲跌各幾次：一條長條分漲（紅）、平盤（灰）、跌（綠），和聽牌那塊同一種長條 #}
-  {% macro updown(s, title) -%}
-  <div class="split ud" role="img" aria-label="{{ title }}：{{ s.n }} 次裡上漲 {{ s.up }} 次、下跌 {{ s.down }} 次{% if s.flat %}、平盤 {{ s.flat }} 次{% endif %}">
-    <span class="ud-k">{{ title }}</span>
-    <span class="split-bar"><i class="ud-up" style="width: {{ s.up_width }}%"></i><i class="split-no"></i><i class="ud-down" style="width: {{ s.down_width }}%"></i></span>
-    <span class="split-keys"><span class="split-k up">上漲 <b class="mono">{{ s.up }}</b> 次</span>{% if s.flat %}<span class="split-k no">平盤 <b class="mono">{{ s.flat }}</b> 次</span>{% endif %}<span class="split-k down">下跌 <b class="mono">{{ s.down }}</b> 次</span></span>
-  </div>
-  {%- endmacro %}
-  <section class="block" aria-labelledby="outcome-title">
-    <div class="block-head"><h3 id="outcome-title">被處置後，股價通常怎麼走？</h3></div>
-    {% if o.during %}
-    <p class="insight lead">處置期間<b>{{ o.during.lean }}</b>（{{ o.during.n }} 次裡 {{ o.during.up }} 次上漲）{% if o.after %}；處置結束後 5 個交易日<b>{{ o.after.lean }}</b>（{{ o.after.n }} 次裡 {{ o.after.down }} 次下跌）{% endif %}。</p>
+  {# 3. 聽牌之後股價怎麼走：一句結論＋後來被處置的、沒被處置的、後來被處置那幾段時間的大盤三條平均漲跌 #}
+  <section class="block" aria-labelledby="move-title">
+    <div class="block-head"><h3 id="move-title">聽牌之後 {{ after_days }} 個交易日，股價怎麼走？</h3></div>
+    {% if m.punished or m.missed %}
+    <p class="insight">{% if m.punished %}後來被處置的平均<b>{{ m.punished.word }}</b>（10 次裡約 {{ m.punished.down_tenths }} 次下跌）{% if m.versus_missed %}，{{ m.versus_missed }}{% endif %}{% elif m.missed %}沒被處置的平均<b>{{ m.missed.word }}</b>{% endif %}{% if m.taiex %}；那幾段時間大盤平均{{ m.taiex.word }}{% endif %}。</p>
     <div class="box">
-      {{ updown(o.during, "處置期間") }}
-      {% if o.after %}{{ updown(o.after, "處置結束後 5 個交易日") }}{% endif %}
-      {# 和大盤比只寫「每次處置和同一段時間的大盤比」：兩組各自的中位數（股票 +6.8%、大盤 +8.0%）並排會看起來和「比大盤好」矛盾 #}
-      {% if o.versus %}<p class="insight one-line">處置期間和同一段時間的大盤（加權指數）比：<b>{{ o.versus.beat }}</b>／{{ o.versus.n }} 次比大盤好。</p>{% endif %}
+      <ol class="mv">
+        {{ mv_row(m.punished, "後來被處置") }}
+        {{ mv_row(m.missed, "沒被處置") }}
+        {{ mv_row(m.taiex, "同一段時間的大盤", sub=True) }}
+        {{ mv_axis() }}
+      </ol>
     </div>
-    {% else %}<p class="muted">期間內還沒有結束的處置</p>{% endif %}
+    <p class="note">聽牌第一天的收盤，到之後第 {{ after_days }} 個交易日的收盤；還沒過 {{ after_days }} 個交易日的不算。股價、指數都沒扣除配息的影響。</p>
+    {% else %}<p class="muted">還沒有過了 {{ after_days }} 個交易日的聽牌</p>{% endif %}
   </section>
 
+  {# 4. 最近處置股多不多：每週一根，平均線；一句話寫本週比平均 #}
   <section class="block" id="weekly" aria-labelledby="punish-title">
-    <div class="block-head"><h3 id="punish-title">最近處置股多不多？</h3>
-      <nav class="seg" aria-label="分組">
-        {% for key, name in periods.items() %}<a href="?{{ stats_query(period=key) }}" data-swap="history-group page-nav stats-head" {% if key == period %}class="on" aria-current="true"{% endif %}>{{ name }}</a>{% endfor %}
-      </nav></div>
-    <div class="box">{{ chart.columns(punish_chart, period_name ~ "開始處置的次數") }}</div>
+    <div class="block-head"><h3 id="punish-title">最近處置股多不多？</h3></div>
+    {% if punish_compare %}
+    {% set avg %}平均每週 <b>{{ '%.1f'|format(punish_avg) }}</b> 次{% endset %}
+    <p class="insight">本週新增處置 <b>{{ punish_now }}</b> 次，{% if punish_compare == "unfinished" %}本週還沒過完（{{ avg }}）{% elif punish_compare == "差不多" %}和{{ avg }}差不多{% else %}比{{ avg }}{{ punish_compare }}{% endif %}。</p>
+    {% endif %}
+    <div class="box">{{ chart.columns(punish_chart, "每週開始處置的次數") }}</div>
+    <p class="note">依處置開始的那週算，同一次公告兩次只算一次；這週（還沒過完的）和不滿一週的畫成淡色，不算進平均。</p>
   </section>
 
-  {# 5～8：重點以外的，收起來，要看再點開 #}
-  {% macro hb_row(label, hint, count, width, kind="") -%}
-  <li class="hb-row {{ kind }}"><span class="hb-label">{{ label }}{% if hint %}<span class="hb-hint">{{ hint }}</span>{% endif %}</span>
-    <span class="hb-track" aria-hidden="true"><i style="width: {{ width }}%"></i></span>
-    <span class="hb-val"><b class="mono">{{ count }}</b><span class="hb-sub">次</span></span></li>
-  {%- endmacro %}
-  <details class="block fold">
-    <summary><h3 id="clause-title">被處置的股票，多半因為什麼？</h3></summary>
-    {% if cl.first %}
-    <p class="insight">{{ cl.total }} 次處置裡，<b>{{ cl.first.count }}</b> 次是因為「{{ cl.first.plain }}」<span class="muted small">（第 {{ cl.first.no }} 款）</span>{% if cl.top_path %}；最常見是{{ cl.top_path.label }}被列注意{% endif %}。</p>
+  {# 一般的統計：概況 → 處置期間和出關後的股價 → 最常被處置的股票 → 各產業被處置幾次 #}
+  <h2 class="group-title subgroup-title" id="general-title">其他統計<span class="muted"><span class="mono">{{ md(history_start) }}～{{ md(day) }}</span>（新制以來），只算上市公司</span></h2>
+
+  {# 5. 概況：一排四格數字 #}
+  {% set tt = totals %}
+  <section class="block" aria-labelledby="overview-title">
+    <div class="block-head"><h3 id="overview-title">概況</h3></div>
+    <ul class="tally">
+      <li><span class="fact-k">被列注意的股票</span><b class="fact-n mono">{{ tt.listed_stocks }}<span class="key-u"> 檔</span></b>
+        <span class="fact-a">{% if tt.daily_listed is not none %}平均每個交易日 <b>{{ '%.1f'|format(tt.daily_listed) }}</b> 檔{% endif %}</span></li>
+      <li><span class="fact-k">處置</span><b class="fact-n mono">{{ tt.punishments }}<span class="key-u"> 次</span></b>
+        <span class="fact-a"><b>{{ tt.punished_stocks }}</b> 檔股票</span></li>
+      <li><span class="fact-k">其中第二次處置</span><b class="fact-n mono">{{ tt.second_punishments }}<span class="key-u"> 次</span></b>
+        <span class="fact-a">短時間內又被處置，限制更嚴</span></li>
+      <li><span class="fact-k">被列注意的股票，之後被處置</span><b class="fact-n mono">{{ tt.listed_rate }}%</b>
+        <span class="fact-a">{{ tt.listed_stocks }} 檔裡 <b>{{ tt.listed_punished }}</b> 檔</span></li>
+    </ul>
+    <p class="note">一檔股票被列注意好幾次只算一檔；同一次處置公告兩次只算一次。</p>
+  </section>
+
+  {# 6. 處置期間和出關後的股價：一句結論＋四條平均漲跌（處置期間、出關後各一組：處置股、大盤） #}
+  <section class="block" aria-labelledby="punish-move-title">
+    <div class="block-head"><h3 id="punish-move-title">處置期間和出關後，股價怎麼走？</h3></div>
+    {% if pm.during or pm.after %}
+    <p class="insight">{% if pm.during %}處置期間平均<b>{{ pm.during.word }}</b>（10 次裡約 {{ pm.during.down_tenths }} 次下跌）{% if pm.versus_during %}，{{ pm.versus_during }}{% endif %}{% endif %}{% if pm.during and pm.after %}；{% endif %}{% if pm.after %}出關後 5 個交易日平均<b>{{ pm.after.word }}</b>（10 次裡約 {{ pm.after.down_tenths }} 次下跌）{% if pm.versus_after %}，{{ pm.versus_after }}{% endif %}{% endif %}。</p>
     <div class="box">
-      <div class="stats-grid">
-        <div><p class="sub-h">被列注意的原因</p>
-          <ol class="hb clause-hb">{% for r in cl.top %}{{ hb_row(r.plain, "第 " ~ r.no ~ " 款", r.count, r.width, "top" if loop.first else "dim") }}{% endfor %}</ol>
-          {% if cl.rest %}<details class="more-rows"><summary>其他 {{ cl.rest|length }} 款</summary>
-            <ol class="hb clause-hb">{% for r in cl.rest %}{{ hb_row(r.plain, "第 " ~ r.no ~ " 款", r.count, r.width, "dim") }}{% endfor %}</ol></details>{% endif %}</div>
-        <div><p class="sub-h">走哪一條路被處置</p>
-          <ol class="hb clause-hb">{% for p in cl.paths %}{{ hb_row(p.label, p.hint, p.count, p.width, "top" if cl.top_path and p.key == cl.top_path.key else "dim") }}{% endfor %}</ol></div>
-      </div>
+      <ol class="mv">
+        {% if pm.during %}<li class="mv-head">處置期間</li>{% endif %}
+        {{ mv_row(pm.during, "處置股") }}
+        {{ mv_row(pm.during_taiex, "大盤（加權指數）", sub=True) }}
+        {% if pm.after %}<li class="mv-head">出關後 5 個交易日</li>{% endif %}
+        {{ mv_row(pm.after, "處置股") }}
+        {{ mv_row(pm.after_taiex, "大盤（加權指數）", sub=True) }}
+        {{ mv_axis() }}
+      </ol>
     </div>
-    {% else %}<p class="muted">期間內還沒有查得到原因的處置</p>{% endif %}
-  </details>
+    <p class="note">處置期間：處置前一天的收盤，到處置最後一天的收盤。出關後：處置最後一天，到之後第 5 個交易日{% if pm.excluded %}；5 天內又被處置的 {{ pm.excluded }} 次不算{% endif %}。還沒結束的不算；股價、指數都沒扣除配息的影響。</p>
+    {% else %}<p class="muted">還沒有結束的處置</p>{% endif %}
+  </section>
 
-  {# 一排漏斗：被列注意 → 聽牌過 → 被處置 → 第二次處置，都是期間內各自的檔數；每格下面的長條和被列注意那格比長短。
-     各格各自算（期間開始前就聽牌、期間內才被處置的，算被處置不算聽牌過），不一定是上一格的一部分：見「名詞與算法」 #}
-  {% if funnel %}
-  <details class="block fold">
-    <summary><h3>期間內有幾檔：從被列注意到第二次處置</h3></summary>
-    <ol class="funnel box" aria-label="期間內的股票：從被列注意到第二次處置，一檔只算一次">
-      {% for c in funnel %}<li class="fn fn-{{ loop.index }}"><span class="fn-k">{{ c.label }}</span>
-        <span class="fn-v"><b class="mono">{{ c.value }}</b><span class="fn-u">檔</span></span>
-        <span class="fn-bar" aria-hidden="true"><i style="width: {{ c.width }}%"></i></span></li>{% endfor %}
-    </ol>
-  </details>
-  {% endif %}
+  {# 7. 最常被處置的股票：一檔一列（名稱連到個股頁｜次數長條｜幾次、最近一次）；次數一樣的，最近一次比較晚的在前 #}
+  <section class="block" aria-labelledby="top-title">
+    <div class="block-head"><h3 id="top-title">最常被處置的股票</h3></div>
+    {% if top_stocks %}
+    <div class="box">
+      <ol class="hb rank-hb">
+        {% for s in top_stocks %}
+        <li class="hb-row">
+          <span class="hb-label"><a href="?stock={{ s.stock_id }}&amp;date={{ ymd(day) }}&amp;from=history">{{ s.stock_name or s.stock_id }}<span class="code">{{ s.stock_id }}</span></a></span>
+          <span class="hb-track" aria-hidden="true"><i style="width: {{ s.width }}%"></i></span>
+          <span class="hb-val"><b class="mono">{{ s.count }}</b> 次<span class="hb-sub">最近 <span class="mono">{{ md(s.last_start) }}～{{ md(s.last_end) }}</span></span></span>
+        </li>
+        {% endfor %}
+      </ol>
+    </div>
+    <p class="note">被處置最多次的 {{ top_stocks|length }} 檔；次數一樣的，最近一次比較晚的排前面。點名稱看個股頁。</p>
+    {% else %}<p class="muted">還沒有處置</p>{% endif %}
+  </section>
 
-  <details class="block fold">
-    <summary><h3>每天的變化</h3></summary>
-    <p class="sub-h">每天有幾檔被列注意，其中幾檔因為當沖太多</p>
-    <div class="box">{{ chart.line(attention_chart, "每天被列注意的股票檔數，和其中因為當沖太多被列注意的檔數") }}</div>
-    <p class="sub-h">每天有幾檔處置中、聽牌</p>
-    <div class="box">{{ chart.line(state_chart, "每天處置中和聽牌的股票檔數") }}</div>
-    <p class="note">每天的線會重複算同一檔（處置 5 天算 5 次）；「期間內有幾檔」一檔只算一次</p>
-  </details>
-
-  <details class="block fold glossary-block">
-    <summary><h3>名詞與算法</h3></summary>
-    <dl class="terms">
-      <dt>聽牌</dt><dd>再被列注意 1 次就會被處置（四條路任一條只差 1 次）。</dd>
-      <dt>處置</dt><dd>交易所限制交易：每 5 分鐘撮合一次（第二次處置每 20 分鐘）；一次買賣 10 張以上、或一天累積 30 張以上，要先付錢或先交股票（第二次處置每筆都要）。一般 {{ normal_days }} 個交易日；計算期間內曾因當沖太多被列注意的，延長成 {{ extended_days }} 個交易日。</dd>
-      <dt>第二次處置</dt><dd>30 個交易日內第二次被處置。</dd>
-      <dt>當沖太多（第 13 款）</dt><dd>當日沖銷占成交量的比例過高；這一款不算處置次數。</dd>
-      <dt>聽牌的次數</dt><dd>同一檔連續幾個交易日都聽牌算一次；這一段裡、或結束後的下一個交易日公布處置，算「被處置」。期間開始前就在聽牌的，從期間第一天算起；還在聽牌、還不知道結果的不算。{% if one %}這段期間 {{ one.episodes }} 次聽牌裡 {{ one.punished }} 次被處置，可能範圍 {{ one.lo }}–{{ one.hi }}%{% if one.few %}（次數少，比例不太準）{% endif %}。{% endif %}</dd>
-      <dt>期間內有幾檔</dt><dd>期間內各自算：被列注意過、聽牌過、被處置過（公布日在期間內）、第二次處置各幾檔；不一定是上一格的一部分（例如期間開始前就聽牌、期間內才被處置的）。</dd>
-      <dt>可能範圍</dt><dd>Wilson 95% 區間：次數少時範圍很寬，比例不太準。</dd>
-      <dt>股價怎麼算</dt><dd>處置期間＝處置前一天收盤 → 處置最後一天收盤；處置結束後 5 個交易日＝處置最後一天收盤 → 之後第 5 個交易日收盤。大盤用加權指數、同樣的日子。股價與指數都沒扣除配息的影響。{% if o.during %}這段期間算了 {{ o.during.n }} 次處置；另 {{ o.excluded }} 次結束後 5 天內又被處置，不算進結束後。{% endif %}{% if o.versus and o.versus.word != '差不多' %}和同一段時間的大盤比，一般{{ o.versus.word }} {{ o.versus.gap }} 個百分點。{% endif %}</dd>
-      <dt>多半上漲／多半下跌</dt><dd>上漲（下跌）的次數超過 6 成；都沒超過就寫「漲跌差不多」。</dd>
-      <dt>「一半的處置…」</dt><dd>中位數：一半的處置比它高、一半比它低，幾次大漲大跌拉不動。{% if o.during %}處置期間中間一半落在 {{ o.during.q1 }}～{{ o.during.q3 }}{% if o.after %}；結束後 5 個交易日落在 {{ o.after.q1 }}～{{ o.after.q3 }}{% endif %}。{% endif %}</dd>
-      <dt>被處置的原因</dt><dd>規則引擎判定達標、而且當天真的公布處置的那幾次，看計入的注意紀錄有哪幾款；只列第 1～8 款（第 9～14 款不算處置次數）。天＝交易日。一次可能有好幾款。{% if cl.first %}這段期間 {{ cl.all }} 次處置裡 {{ cl.total }} 次查得到原因。{% endif %}</dd>
-      <dt>新增處置</dt><dd>依處置開始日分組，同一次公告兩次只算一次。這週（還沒開始的那天）畫成虛線框，不算進平均。</dd>
-    </dl>
-  </details>
+  {# 8. 各產業被處置幾次：一個產業一列（名稱｜次數長條｜幾次，小字幾檔、這個產業有幾家上市公司） #}
+  <section class="block" aria-labelledby="industry-title">
+    <div class="block-head"><h3 id="industry-title">哪些產業最常被處置？</h3></div>
+    {% if industries %}
+    <div class="box">
+      <ol class="hb rank-hb">
+        {% for r in industries %}
+        <li class="hb-row">
+          <span class="hb-label">{{ r.name }}</span>
+          <span class="hb-track" aria-hidden="true"><i style="width: {{ r.width }}%"></i></span>
+          <span class="hb-val"><b class="mono">{{ r.punishments }}</b> 次<span class="hb-sub">{{ r.stocks }} 檔／共 {{ r.companies }} 家</span></span>
+        </li>
+        {% endfor %}
+      </ol>
+    </div>
+    <p class="note">被處置次數最多的 {{ industries|length }} 個產業（證交所的產業別）。「共幾家」是這個產業現在有幾家上市公司：公司多的產業，次數本來就容易多。</p>
+    {% else %}<p class="muted">還沒有處置</p>{% endif %}
+  </section>
 </section>
 {% endif %}
 </div>

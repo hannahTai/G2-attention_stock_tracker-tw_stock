@@ -230,42 +230,13 @@ def first_full_history_day(conn: sqlalchemy.Connection) -> datetime.date | None:
     return days[0] if days else None
 
 
-def daily_counts(conn: sqlalchemy.Connection, start: datetime.date, day: datetime.date) -> list[dict]:
-    """start～day 每個交易日一列（舊的在前）：listed 被列注意、clause13 其中被列第 13 款（當沖占比過高）、
-    one 聽牌（差 1 次）、punish 在處置期間內（含最後一天）。"""
+
+
+def new_punish(conn: sqlalchemy.Connection, start: datetime.date, day: datetime.date) -> list[dict]:
+    """每週新增處置幾次：start 以後開始、day（含）以前公布的處置，依處置開始日那週分組（period_start＝那週的星期一）。
+    最後一週可能含已公布、還沒開始的。沒有處置的週沒有列。"""
     sql = """
-        WITH notice AS (
-            SELECT n.trade_date,
-                   COUNT(*) AS listed,
-                   COUNT(*) FILTER (WHERE '13' = ANY(string_to_array(n.clauses, ','))) AS clause13
-            FROM app_notice_history n
-            JOIN app_company c ON c.company_id = n.stock_id
-            WHERE n.trade_date BETWEEN :start AND :day
-            GROUP BY n.trade_date
-        ), progress AS (
-            SELECT p.trade_date,
-                   COUNT(*) FILTER (WHERE p.steps_left = 1) AS one,
-                   COUNT(*) FILTER (WHERE p.period_start <= p.trade_date AND p.period_end >= p.trade_date) AS punish
-            FROM app_progress p
-            JOIN app_company c ON c.company_id = p.stock_id
-            WHERE p.trade_date BETWEEN :start AND :day
-            GROUP BY p.trade_date
-        )
-        SELECT p.trade_date, COALESCE(n.listed, 0) AS listed, COALESCE(n.clause13, 0) AS clause13, p.one, p.punish
-        FROM progress p
-        LEFT JOIN notice n ON n.trade_date = p.trade_date
-        ORDER BY p.trade_date
-    """
-    return _records(conn, sql, start=start, day=day)
-
-
-def new_punish(conn: sqlalchemy.Connection, start: datetime.date, day: datetime.date, period: str = "week") -> list[dict]:
-    """新增處置幾次：start 以後開始、day（含）以前公布的處置，依處置開始日分組（period＝day 每天、week 每週，
-    period_start＝那天或那週的星期一）。最後一組可能含已公布、還沒開始的。沒有處置的日子、週沒有列。"""
-    if period not in ("day", "week"):
-        raise ValueError(f"period 只能是 day 或 week：{period}")
-    sql = f"""
-        SELECT date_trunc('{period}', ph.period_start)::date AS period_start,
+        SELECT date_trunc('week', ph.period_start)::date AS period_start,
                COUNT(DISTINCT (ph.stock_id, ph.period_start, ph.period_end)) AS count   -- 同一次公告兩次只算一次
         FROM app_punish_history ph
         JOIN app_company c ON c.company_id = ph.stock_id
@@ -276,36 +247,64 @@ def new_punish(conn: sqlalchemy.Connection, start: datetime.date, day: datetime.
     return _records(conn, sql, start=start, day=day)
 
 
-def trigger_clauses(conn: sqlalchemy.Connection, start: datetime.date, day: datetime.date) -> dict:
-    """被處置的原因，一次處置算一次：規則引擎判定達標（punished_by）、而且那天真的公布了處置的那幾次（達標但沒公布的不算）。
-    回傳 {total: 幾次處置, by_clause: [{clause, count}]：幾次處置的計入日子裡出現過這一款（一次可能好幾款，加起來會超過 total），
-    paths: [{path, count}]：幾次是走哪一條路徑達標（同一天兩條都達標的兩條都算）}。
-    達標的處置只有幾十筆：抓一次，total、paths 在 Python 算，只有 by_clause 要再查計入的日子。"""
-    trigger = """
-        SELECT p.stock_id, p.trade_date, p.punished_by
-        FROM app_progress p
-        JOIN app_company c ON c.company_id = p.stock_id
-        WHERE p.punished_by IS NOT NULL AND p.trade_date BETWEEN :start AND :day
-          AND EXISTS (SELECT 1 FROM app_punish_history ph WHERE ph.stock_id = p.stock_id AND ph.announce_date = p.trade_date)
+AFTER_DAYS = 10   # 聽牌之後看幾個交易日的漲跌（公布後 5 個交易日的處置＋結束後幾天）
+
+
+def episodes(conn: sqlalchemy.Connection, start: datetime.date, day: datetime.date) -> list[dict]:
+    """每一段聽牌（一段一列），統計頁「聽牌之後會不會被處置」「聽牌之後股價怎麼走」用：
+    同一檔連續幾個交易日都聽牌（差 1 次）是同一段。
+    交易日用規則引擎算過的日子（app_progress 的 trade_date，到 day 為止）來數：市場成交（app_trading_day）可能還沒抓到最新幾天。
+    punished：這一段裡、或結束後的下一個交易日公布處置。還不知道下一個交易日（最後一天是 day）、也還沒被處置的還不知道結果，不列。
+    期間開始前就在聽牌的，從期間第一天算起。
+    聽牌第一天的收盤（first_close，那天沒成交用之前最後一個收盤）和之後第 AFTER_DAYS 個交易日的收盤（close10，
+    那天沒成交用之前最後一個；還沒到 day 的為 NULL），first_taiex、taiex10：同兩天的加權指數。收盤價、指數都沒有還原除權息。"""
+    sql = """
+        WITH td AS (
+            SELECT trade_date, ROW_NUMBER() OVER (ORDER BY trade_date) AS rn
+            FROM (SELECT DISTINCT trade_date FROM app_progress WHERE trade_date BETWEEN :start AND :day) d   -- 只要期間內的相對順序
+        ), one AS (
+            SELECT p.stock_id, p.trade_date, td.rn,
+                   td.rn - ROW_NUMBER() OVER (PARTITION BY p.stock_id ORDER BY p.trade_date) AS grp
+            FROM app_progress p
+            JOIN app_company c ON c.company_id = p.stock_id
+            JOIN td ON td.trade_date = p.trade_date
+            WHERE p.steps_left = 1 AND p.trade_date BETWEEN :start AND :day
+        ), streak AS (
+            SELECT stock_id, MIN(trade_date) AS first_day, MAX(trade_date) AS last_day, MAX(rn) AS last_rn
+            FROM one GROUP BY stock_id, grp
+        ), judged AS (
+            SELECT s.stock_id, s.first_day, nd.next_day, EXISTS (
+                SELECT 1 FROM app_punish_history ph
+                WHERE ph.stock_id = s.stock_id AND ph.announce_date BETWEEN s.first_day AND COALESCE(nd.next_day, s.last_day)
+            ) AS punished
+            FROM streak s
+            LEFT JOIN LATERAL (SELECT td.trade_date AS next_day FROM td WHERE td.rn = s.last_rn + 1) nd ON TRUE
+        )
+        SELECT j.stock_id, j.first_day, j.punished,
+               b.close_price AS first_close, bt.taiex_index AS first_taiex,
+               e.trade_date AS day10, e.close_price AS close10, et.taiex_index AS taiex10
+        FROM judged j
+        LEFT JOIN LATERAL (
+            SELECT s.trade_date, s.close_price FROM app_stock_price s
+            WHERE s.stock_id = j.stock_id AND s.trade_date <= j.first_day AND s.close_price IS NOT NULL
+            ORDER BY s.trade_date DESC LIMIT 1
+        ) b ON TRUE
+        LEFT JOIN LATERAL (   -- 之後第 AFTER_DAYS 個交易日；還沒到 day 的不算
+            SELECT d.trade_date FROM app_trading_day d
+            WHERE d.trade_date > j.first_day ORDER BY d.trade_date OFFSET :offset LIMIT 1
+        ) d10 ON d10.trade_date <= :day
+        LEFT JOIN LATERAL (
+            SELECT s.trade_date, s.close_price FROM app_stock_price s
+            WHERE s.stock_id = j.stock_id AND s.trade_date > j.first_day AND s.trade_date <= d10.trade_date
+              AND s.close_price IS NOT NULL
+            ORDER BY s.trade_date DESC LIMIT 1
+        ) e ON TRUE
+        LEFT JOIN app_trading_day bt ON bt.trade_date = b.trade_date
+        LEFT JOIN app_trading_day et ON et.trade_date = e.trade_date
+        WHERE j.punished OR j.next_day IS NOT NULL
+        ORDER BY j.first_day, j.stock_id
     """
-    params = {"start": start, "day": day}
-    rows = _records(conn, trigger, **params)
-    paths: dict[str, int] = {}
-    for row in rows:
-        for path in row["punished_by"].split(","):
-            paths[path] = paths.get(path, 0) + 1
-    by_clause = _records(conn, f"""
-        SELECT CAST(x.clause AS INT) AS clause, COUNT(DISTINCT (t.stock_id, t.trade_date)) AS count
-        FROM ({trigger}) t
-        JOIN app_progress_date pd
-          ON pd.trade_date = t.trade_date AND pd.stock_id = t.stock_id AND pd.path = ANY(string_to_array(t.punished_by, ','))
-        JOIN app_notice_history n ON n.stock_id = pd.stock_id AND n.trade_date = pd.counted_date
-        CROSS JOIN unnest(string_to_array(n.clauses, ',')) AS x(clause)
-        GROUP BY 1
-        ORDER BY 1
-    """, **params)
-    return {"total": len(rows), "by_clause": by_clause,
-            "paths": [{"path": k, "count": paths[k]} for k in sorted(paths)]}
+    return _records(conn, sql, start=start, day=day, offset=AFTER_DAYS - 1)
 
 
 def punish_returns(conn: sqlalchemy.Connection, start: datetime.date, day: datetime.date) -> list[dict]:
@@ -359,64 +358,75 @@ def punish_returns(conn: sqlalchemy.Connection, start: datetime.date, day: datet
     return _records(conn, sql, start=start, day=day)
 
 
-def one_outcomes(conn: sqlalchemy.Connection, start: datetime.date, day: datetime.date) -> dict:
-    """聽牌（差 1 次）之後有沒有被處置，一段聽牌算一次：同一檔連續幾個交易日都聽牌是同一段。
-    交易日用規則引擎算過的日子（app_progress 的 trade_date，到 day 為止）來數：市場成交（app_trading_day）可能還沒抓到最新幾天。
-    這一段裡、或結束後的下一個交易日公布處置＝被處置。還不知道下一個交易日（最後一天是 day）、也還沒被處置的還不知道結果，不算。
-    期間開始前就在聽牌的，從期間第一天算起。回傳 {episodes: 幾段, punished: 其中幾段被處置}。"""
-    row = conn.execute(sqlalchemy.text("""
-        WITH td AS (
-            SELECT trade_date, ROW_NUMBER() OVER (ORDER BY trade_date) AS rn
-            FROM (SELECT DISTINCT trade_date FROM app_progress WHERE trade_date BETWEEN :start AND :day) d   -- 只要期間內的相對順序
-        ), one AS (
-            SELECT p.stock_id, p.trade_date, td.rn,
-                   td.rn - ROW_NUMBER() OVER (PARTITION BY p.stock_id ORDER BY p.trade_date) AS grp
-            FROM app_progress p
-            JOIN app_company c ON c.company_id = p.stock_id
-            JOIN td ON td.trade_date = p.trade_date
-            WHERE p.steps_left = 1 AND p.trade_date BETWEEN :start AND :day
-        ), streak AS (
-            SELECT stock_id, MIN(trade_date) AS first_day, MAX(trade_date) AS last_day, MAX(rn) AS last_rn
-            FROM one GROUP BY stock_id, grp
-        ), judged AS (
-            SELECT nd.next_day, EXISTS (
-                SELECT 1 FROM app_punish_history ph
-                WHERE ph.stock_id = s.stock_id AND ph.announce_date BETWEEN s.first_day AND COALESCE(nd.next_day, s.last_day)
-            ) AS punished
-            FROM streak s
-            LEFT JOIN LATERAL (SELECT td.trade_date AS next_day FROM td WHERE td.rn = s.last_rn + 1) nd ON TRUE
-        )
-        SELECT COUNT(*) FILTER (WHERE punished OR next_day IS NOT NULL) AS episodes,
-               COUNT(*) FILTER (WHERE punished) AS punished
-        FROM judged
-    """), {"start": start, "day": day}).mappings().one()
-    return {"episodes": int(row["episodes"]), "punished": int(row["punished"])}
-
-
 def state_totals(conn: sqlalchemy.Connection, start: datetime.date, day: datetime.date) -> dict:
-    """start～day 期間內：listed_stocks 幾檔被列注意過、clause13_stocks 其中幾檔列過第 13 款、
-    punished_stocks 幾檔被處置過（公布日在期間內）、punishments 共幾次、
-    second_stocks 其中幾檔是第二次處置（measure_type＝第二次處置；人工管制撮合不算）、one_stocks 幾檔聽牌過（差 1 次）。
-    每日的圖會重複算同一檔（處置 5 天算 5 次），這裡一檔只算一次。"""
-    punished = conn.execute(sqlalchemy.text("""
-        SELECT COUNT(DISTINCT ph.stock_id) AS punished_stocks,
-               COUNT(DISTINCT (ph.stock_id, ph.period_start, ph.period_end)) AS punishments,   -- 同一次公告兩次只算一次
-               COUNT(DISTINCT ph.stock_id) FILTER (WHERE ph.measure_type = '第二次處置') AS second_stocks
+    """start～day 期間內的概況（只算上市公司，一檔只算一次）：
+    listed_stocks 幾檔被列注意過、daily_listed 平均每個交易日幾檔被列注意（交易日用規則引擎算過的日子）、
+    listed_punished 被列注意過的裡面幾檔之後（到 day 為止）被處置、
+    punished_stocks 幾檔被處置過、punishments 共幾次處置（公布日在期間內；同一次公告兩次只算一次）、
+    second_punishments 其中幾次是第二次處置（measure_type＝第二次處置；人工管制撮合不算）。"""
+    row = conn.execute(sqlalchemy.text("""
+        WITH listed AS (
+            SELECT n.stock_id, MIN(n.trade_date) AS first_day, COUNT(*) AS days
+            FROM app_notice_history n
+            JOIN app_company c ON c.company_id = n.stock_id
+            WHERE n.trade_date BETWEEN :start AND :day
+            GROUP BY n.stock_id
+        ), ph AS (
+            SELECT DISTINCT ph.stock_id, ph.period_start, ph.period_end, ph.measure_type, ph.announce_date
+            FROM app_punish_history ph
+            JOIN app_company c ON c.company_id = ph.stock_id
+            WHERE ph.announce_date BETWEEN :start AND :day
+        )
+        SELECT
+            (SELECT COUNT(*) FROM listed) AS listed_stocks,
+            (SELECT COALESCE(SUM(days), 0) FROM listed)::float
+                / NULLIF((SELECT COUNT(DISTINCT trade_date) FROM app_progress WHERE trade_date BETWEEN :start AND :day), 0)
+                AS daily_listed,
+            (SELECT COUNT(*) FROM listed l WHERE EXISTS (
+                SELECT 1 FROM ph WHERE ph.stock_id = l.stock_id AND ph.announce_date >= l.first_day)) AS listed_punished,
+            (SELECT COUNT(DISTINCT stock_id) FROM ph) AS punished_stocks,
+            (SELECT COUNT(DISTINCT (stock_id, period_start, period_end)) FROM ph) AS punishments,
+            (SELECT COUNT(DISTINCT (stock_id, period_start, period_end)) FROM ph WHERE measure_type = '第二次處置')
+                AS second_punishments
+    """), {"start": start, "day": day}).mappings().one()
+    return {k: (v if k == "daily_listed" else int(v)) for k, v in row.items()}
+
+
+def top_punished(conn: sqlalchemy.Connection, start: datetime.date, day: datetime.date, count: int = 10) -> list[dict]:
+    """start～day 公布的處置，被處置最多次的 count 檔（同一次公告兩次只算一次）：stock_id、stock_name、count 幾次、
+    last_start、last_end 最近一次的處置期間。次數一樣的，最近一次比較晚的在前。"""
+    sql = """
+        SELECT ph.stock_id, MAX(c.short_name) AS stock_name,
+               COUNT(DISTINCT (ph.period_start, ph.period_end)) AS count,
+               MAX(ph.period_start) AS last_start, MAX(ph.period_end) AS last_end
         FROM app_punish_history ph
         JOIN app_company c ON c.company_id = ph.stock_id
         WHERE ph.announce_date BETWEEN :start AND :day
-    """), {"start": start, "day": day}).mappings().one()
-    one = conn.execute(sqlalchemy.text("""
-        SELECT COUNT(DISTINCT p.stock_id)
-        FROM app_progress p
-        JOIN app_company c ON c.company_id = p.stock_id
-        WHERE p.steps_left = 1 AND p.trade_date BETWEEN :start AND :day
-    """), {"start": start, "day": day}).scalar_one()
-    listed = conn.execute(sqlalchemy.text("""
-        SELECT COUNT(DISTINCT n.stock_id) AS listed_stocks,
-               COUNT(DISTINCT n.stock_id) FILTER (WHERE '13' = ANY(string_to_array(n.clauses, ','))) AS clause13_stocks
-        FROM app_notice_history n
-        JOIN app_company c ON c.company_id = n.stock_id
-        WHERE n.trade_date BETWEEN :start AND :day
-    """), {"start": start, "day": day}).mappings().one()
-    return {**{k: int(v) for k, v in listed.items()}, **{k: int(v) for k, v in punished.items()}, "one_stocks": int(one)}
+        GROUP BY ph.stock_id
+        ORDER BY count DESC, last_start DESC, ph.stock_id
+        LIMIT :count
+    """
+    return _records(conn, sql, start=start, day=day, count=count)
+
+
+def punish_by_industry(conn: sqlalchemy.Connection, start: datetime.date, day: datetime.date, count: int = 8) -> list[dict]:
+    """start～day 公布的處置，依產業（app_company.industry_code）分：punishments 幾次（同一次公告兩次只算一次）、
+    stocks 幾檔，companies 這個產業現在有幾家上市公司。次數多的 count 個產業。"""
+    sql = """
+        WITH ph AS (
+            SELECT DISTINCT ph.stock_id, ph.period_start, ph.period_end
+            FROM app_punish_history ph
+            WHERE ph.announce_date BETWEEN :start AND :day
+        ), listed AS (   -- 各產業現在有幾家上市公司
+            SELECT industry_code, COUNT(*) FILTER (WHERE is_listed_now) AS companies
+            FROM app_company GROUP BY industry_code
+        )
+        SELECT c.industry_code, COUNT(*) AS punishments, COUNT(DISTINCT ph.stock_id) AS stocks, MAX(l.companies) AS companies
+        FROM ph
+        JOIN app_company c ON c.company_id = ph.stock_id
+        JOIN listed l ON l.industry_code = c.industry_code
+        GROUP BY c.industry_code
+        ORDER BY punishments DESC, c.industry_code
+        LIMIT :count
+    """
+    return _records(conn, sql, start=start, day=day, count=count)

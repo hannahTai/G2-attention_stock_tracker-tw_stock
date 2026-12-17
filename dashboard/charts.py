@@ -1,10 +1,9 @@
 """統計頁、個股頁的圖：只算座標（SVG 的 viewBox 單位），不碰 HTML；畫法在 templates/_charts.html。不碰網路，可以單獨測試。
 
-  line_chart()    折線圖：每日家數、第 13 款（每天一個點，可以好幾條線）
-  column_chart()  直條圖：新增處置（每天或每週一根，一條平均線）
+  column_chart()  直條圖：每週新增處置（一週一根，一條平均線）
   price_chart()   個股頁的走勢：近 30 個交易日收盤價一條線，被列注意的日子打點，處置期間畫底色
 
-圖不靠 JavaScript：數字直接標在圖上（線的尾端、平均線）；點一下（或滑鼠移上去）顯示那天的說明卡片（tip，CSS 做的）。
+圖不靠 JavaScript：數字直接標在圖上（平均線、走勢右邊的價錢）；點一下（或滑鼠移上去）顯示那天的說明卡片（tip，CSS 做的）。
 顏色用 kind（accent、amber、seal…），範本把它換成 style.css 的顏色變數。
 """
 import dataclasses
@@ -12,9 +11,8 @@ import datetime
 import math
 
 WIDTH = 1000                     # viewBox 寬；實際顯示的寬度由 CSS 決定（撐滿框）
-PAD_LEFT, PAD_RIGHT = 34, 120    # 左邊放 y 軸數字、右邊放線尾端的名稱和數字（名稱最長約 4 個字＋數字）
+PAD_LEFT, PAD_RIGHT = 34, 120    # 左邊放 y 軸數字、右邊放平均線的名稱（直條圖）、最高最低和最後一天的價錢（走勢圖）
 PAD_TOP, PAD_BOTTOM = 18, 30     # 上面留給說明卡片、下面放月份
-END_LABEL_GAP = 15               # 線尾端的標籤至少隔這麼多，不重疊
 TIP_WIDTH = 150                  # 點一下顯示的說明卡片：寬、第一行（日期）和每一行的高度
 TIP_LINE = 20
 TIP_GAP = 10                     # 卡片和那天的直線隔多遠
@@ -117,49 +115,12 @@ def tip(center: float, top: float, title: str, rows: list[dict], width: int = WI
             "rows": [dict(r, y=round(y + 24 + TIP_LINE * (i + 1), 1)) for i, r in enumerate(rows)]}
 
 
-def line_chart(days: list[datetime.date], series: list[dict], height: int = 280, step: int = 10,
-               width: int = WIDTH) -> dict:
-    """折線圖。series：[{name, kind, values}]，values 和 days 一樣長。
-    width：viewBox 寬；並排的小圖用窄一點的（例如 560），畫出來的字才不會縮得太小。
-
-    回傳範本要的東西：viewBox 寬高、y 格線、月份、每條線的 points、尾端標籤、
-    每天一條看不見的直條（hits）：點一下或滑鼠移上去，畫那天的直線、每條線上的點，和說明卡片（tip）。
-
-    >>> chart = line_chart([datetime.date(2026, 11, 25), datetime.date(2026, 11, 26)],
-    ...                    [{"name": "注意股", "kind": "accent", "values": [14, 19]}])
-    >>> chart["lines"][0]["end"]["text"], chart["hits"][1]["label"], chart["hits"][1]["tip"]["rows"][0]["value"]
-    ('19', '11/26：注意股 19 檔', 19)
-    """
-    axis = Axis(len(days), nice_max(max((max(s["values"], default=0) for s in series), default=0), step), height, width)
-    lines = []
-    for s in series:
-        points = " ".join(f"{axis.x(i):.1f},{axis.y(v):.1f}" for i, v in enumerate(s["values"]))
-        last = s["values"][-1] if s["values"] else 0
-        lines.append({"name": s["name"], "kind": s["kind"], "points": points,
-                      "end": {"x": round(axis.x(len(days) - 1), 1), "y": round(axis.y(last), 1), "text": str(last)}})
-    for line, label_y in zip(lines, spread_labels([line["end"]["y"] for line in lines], END_LABEL_GAP, axis.bottom), strict=True):
-        line["end"]["label_y"] = round(label_y, 1)
-    step_x = axis.x(1) - axis.x(0) if len(days) > 1 else width - PAD_LEFT - PAD_RIGHT
-    hits = [{"x": round(axis.x(i) - step_x / 2, 1), "width": round(step_x, 1), "center": round(axis.x(i), 1),
-             "label": f"{d:%m/%d}：" + "、".join(f"{s['name']} {s['values'][i]} 檔" for s in series),
-             "points": [{"y": round(axis.y(s["values"][i]), 1), "kind": s["kind"]} for s in series],
-             "tip": tip(axis.x(i), PAD_TOP, day_title(d),
-                        [{"label": s["name"], "value": s["values"][i], "kind": s["kind"]} for s in series], width)}
-            for i, d in enumerate(days)]
-    return {
-        "width": width, "height": height, "top": PAD_TOP, "bottom": axis.bottom,
-        "left": PAD_LEFT, "right": width - PAD_RIGHT, "y_ticks": y_ticks(axis, step),
-        "x_ticks": date_ticks(days, axis.x, 7 if width >= WIDTH else 4), "lines": lines, "hits": hits,
-    }
-
-
 WEEK_LABEL_GAP = 100   # 每週直條圖的日期標籤（「12/07～12/11」）至少隔這麼寬（圖的座標），才不會疊在一起
 
 
 def column_chart(weeks: list[datetime.date], counts: list[int], height: int = 200, step: int = 10,
-                 complete: int | None = None, period: str = "week", first: int = 0) -> dict:
-    """直條圖，一條平均線標「平均 N」。period＝week：一週一根（weeks 是每週的星期一）；
-    day：一天一根（weeks 是交易日）。橫軸平均標幾個日期（每週標那週的週一～週五）。
+                 complete: int | None = None, first: int = 0) -> dict:
+    """直條圖，一週一根（weeks 是每週的星期一），一條平均線標「平均 N」。橫軸標幾週（那週的週一～週五）。
     只有第 first～complete 根是完整的：前面的（期間從週中開始，第一週不滿一週）、
     後面的（這週還沒過完、已公布還沒開始的）照樣畫（淡色），但不算進平均。
 
@@ -173,16 +134,12 @@ def column_chart(weeks: list[datetime.date], counts: list[int], height: int = 20
     >>> chart = column_chart([datetime.date(2026, 8, 10), datetime.date(2026, 8, 17)], [6, 1], complete=1)
     >>> [b["partial"] for b in chart["bars"]], chart["average"]["text"], chart["bars"][1]["tip"]["title"]
     ([False, True], '平均 6.0', '08/17～08/21（未滿一週）')
-    >>> column_chart([datetime.date(2026, 11, 27)], [1], period="day")["bars"][0]["label"]
-    '11/27：新增處置 1 次'
     >>> chart = column_chart([datetime.date(2026, 10, 12), datetime.date(2026, 10, 19)], [1, 4], first=1)
     >>> [b["partial"] for b in chart["bars"]], chart["average"]["text"]
     ([True, False], '平均 4.0')
     """
-    week = period == "week"
-
     def when(w: datetime.date) -> str:
-        return f"{w:%m/%d}～{w + datetime.timedelta(days=4):%m/%d}" if week else day_title(w)
+        return f"{w:%m/%d}～{w + datetime.timedelta(days=4):%m/%d}"
 
     axis = Axis(len(weeks), nice_max(max(counts, default=0), step), height)
     slot = (WIDTH - PAD_LEFT - PAD_RIGHT) / max(len(weeks), 1)
@@ -191,9 +148,8 @@ def column_chart(weeks: list[datetime.date], counts: list[int], height: int = 20
     bars = [{"x": round(PAD_LEFT + i * slot + 2, 1), "y": round(axis.y(c), 1), "width": round(slot - 4, 1),
              "height": round(axis.y(0) - axis.y(c), 1), "partial": partial[i],
              "slot_x": round(PAD_LEFT + i * slot, 1), "slot_width": round(slot, 1),
-             "label": f"{w:%m/%d}{'那週' if week else ''}：新增處置 {c} 次" + ("（未滿一週，不計入平均）" if week and partial[i] else ""),
-             "tip": tip(PAD_LEFT + (i + 0.5) * slot, PAD_TOP,
-                        when(w) + (("（未滿一週）" if week else "（尚未開始）") if partial[i] else ""),
+             "label": f"{w:%m/%d}那週：新增處置 {c} 次" + ("（未滿一週，不計入平均）" if partial[i] else ""),
+             "tip": tip(PAD_LEFT + (i + 0.5) * slot, PAD_TOP, when(w) + ("（未滿一週）" if partial[i] else ""),
                         [{"label": "新增處置", "value": c, "kind": "seal"}])}
             for i, (w, c) in enumerate(zip(weeks, counts, strict=True))]
     part = counts[first:full]
@@ -201,13 +157,13 @@ def column_chart(weeks: list[datetime.date], counts: list[int], height: int = 20
     average = ({"x1": round(PAD_LEFT + first * slot, 1), "x2": round(PAD_LEFT + full * slot, 1), "y": round(axis.y(avg), 1),
                 "value": avg, "text": f"平均 {avg:.1f}"} if avg is not None else None)
     # 標在直條中間；每週標那週的週一～週五（「12/07～12/11」），一看就知道一根是一週
-    x_ticks = date_ticks(weeks, lambda i: PAD_LEFT + (i + 0.5) * slot, label=when if week else None)
-    if week:   # 「12/07～12/11」比較長：置中在直條下面；和右邊那個靠太近（字會疊在一起）的拿掉，最後一週（這週）一定留
-        kept = [x_ticks[-1]] if x_ticks else []
-        for t in reversed(x_ticks[:-1]):
-            if kept[-1]["x"] - t["x"] >= WEEK_LABEL_GAP:
-                kept.append(t)
-        x_ticks = [{**t, "anchor": "middle"} for t in reversed(kept)]
+    x_ticks = date_ticks(weeks, lambda i: PAD_LEFT + (i + 0.5) * slot, label=when)
+    # 「12/07～12/11」比較長：置中在直條下面；和右邊那個靠太近（字會疊在一起）的拿掉，最後一週（這週）一定留
+    kept = [x_ticks[-1]] if x_ticks else []
+    for t in reversed(x_ticks[:-1]):
+        if kept[-1]["x"] - t["x"] >= WEEK_LABEL_GAP:
+            kept.append(t)
+    x_ticks = [{**t, "anchor": "middle"} for t in reversed(kept)]
     return {
         "width": WIDTH, "height": height, "top": PAD_TOP, "bottom": axis.bottom,
         "left": PAD_LEFT, "right": WIDTH - PAD_RIGHT, "y_ticks": y_ticks(axis, step), "x_ticks": x_ticks,
@@ -215,14 +171,13 @@ def column_chart(weeks: list[datetime.date], counts: list[int], height: int = 20
     }
 
 
-def pct_text(pct: float, decimals: int = 2, signs: str = "▲▼") -> str:
+def pct_text(pct: float, decimals: int = 2) -> str:
     """漲跌幅 → 「▲3.50%」「▼1.23%」「0.00%」：和個股卡片、卡片牆的寫法一樣（台股習慣漲▲跌▼、預設兩位小數）。
-    signs＝"+−"：寫正負號（統計頁名詞與算法裡的範圍，例如「−5.0%～+12.0%」）。
 
-    >>> pct_text(3.5), pct_text(-1.234), pct_text(0), pct_text(6.84, 1), pct_text(-1.6, 1, "+−")
-    ('▲3.50%', '▼1.23%', '0.00%', '▲6.8%', '−1.6%')
+    >>> pct_text(3.5), pct_text(-1.234), pct_text(0), pct_text(6.84, 1)
+    ('▲3.50%', '▼1.23%', '0.00%', '▲6.8%')
     """
-    return (signs[0] if pct > 0 else signs[1] if pct < 0 else "") + f"{abs(pct):.{decimals}f}%"
+    return ("▲" if pct > 0 else "▼" if pct < 0 else "") + f"{abs(pct):.{decimals}f}%"
 
 
 WEEKDAYS = "一二三四五六日"
