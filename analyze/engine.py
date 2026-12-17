@@ -14,7 +14,7 @@ import datetime
 
 import pandas as pd
 
-from common import rules
+from common import date_utils, rules
 from common.rules import COUNTED_CLAUSES, EXTEND_CLAUSE, PUNISH_DAYS, PUNISH_DAYS_EXTENDED, THRESHOLDS   # 規則的常數（網頁也用）
 
 LEFT_COLUMNS = [f"{path}_left" for path in THRESHOLDS]   # streak3_left、streak5_left、in10_left、in30_left
@@ -43,15 +43,11 @@ def punishments_by_stock(punishes: pd.DataFrame) -> dict[str, list[tuple]]:
 
 
 def add_future_days(trading_days: list[datetime.date], holidays: set[datetime.date],
-                    n: int = 40) -> list[datetime.date]:
-    """已知的營業日後面，再接 n 個推算的營業日（週一～五、不是休市日）。臨時休市要等實際資料才知道。"""
-    days = list(trading_days)
-    d = days[-1]
-    while len(days) < len(trading_days) + n:
-        d += datetime.timedelta(days=1)
-        if d.weekday() < 5 and d not in holidays:
-            days.append(d)
-    return days
+                    open_days: set[datetime.date] = frozenset(), n: int = 40) -> list[datetime.date]:
+    """已知的營業日後面，再接 n 個推算的營業日（週一～五、不是休市日，加上週末補行交易的；date_utils.next_trading_days）。
+    臨時休市要等實際資料才知道。"""
+    last = trading_days[-1]
+    return [*trading_days, *date_utils.next_trading_days(last, {}, holidays, n, open_days)]
 
 
 def next_trading_day(days: list[datetime.date], d: datetime.date) -> datetime.date:
@@ -203,12 +199,13 @@ def one_stock_one_day(stock: str, stock_days: dict, punishments: list[tuple],
 def compute_progress(trading_days: list[datetime.date], clauses: pd.DataFrame, punishes: pd.DataFrame,
                      day: datetime.date, stocks: list[str],
                      holidays: set[datetime.date] = frozenset(),
-                     data_start: datetime.date | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
+                     data_start: datetime.date | None = None,
+                     open_days: set[datetime.date] = frozenset()) -> tuple[pd.DataFrame, pd.DataFrame]:
     """算 day 那天、stocks 裡每一檔。不是營業日就回傳空的表。
 
     stocks：要算哪些股票（task 從 stage_watched_stock 拿：往前 30 個營業日被列過注意的）
     trading_days：到 day 為止的營業日（要包含之前的，才看得到前面的注意）
-    clauses：stage_notice_clause；punishes：stage_punish；holidays：stage_holiday（推算未來的營業日用）
+    clauses：stage_notice_clause；punishes：stage_punish；holidays、open_days：stage_holiday 休市的、週末補行交易的（推算未來的營業日用）
     data_start：注意股資料第一天（stage_notice_day 最早那天）。stage_trading_day 是整個月寫的，月中開始回補的話，
     前面那幾天沒有注意股資料：不算進次數，has_full_history 也從這天起算。營業日本身照樣全部用（算出關日要用）。
     回傳 (app_progress, app_progress_date) 兩張表。
@@ -218,7 +215,7 @@ def compute_progress(trading_days: list[datetime.date], clauses: pd.DataFrame, p
     if day in days:
         i = days.index(day)
         start = bisect.bisect_left(days, data_start) if data_start else 0
-        future = add_future_days(days, set(holidays))   # 已知的營業日 + 推算的未來營業日（算處置起訖、出關用）
+        future = add_future_days(days, set(holidays), set(open_days))   # 已知的營業日 + 推算的未來營業日（算處置起訖、出關用）
         listed = listed_days_by_stock(clauses)
         punished = punishments_by_stock(punishes)
 

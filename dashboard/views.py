@@ -1066,6 +1066,64 @@ def release_rows(cards: list[dict], days: list[datetime.date]) -> list[dict]:
     return [{"day": d, "weekday": weekday(d), **row} for d, row in zip(days, rows, strict=True)]
 
 
+def prediction_facts(row: dict) -> list[dict]:
+    """點開一檔預測時看的數字（都是已經發生的事實，不是模型的權重）：近 6 日漲幅、成交量是 60 日均量幾倍、近 10 天被列幾天。
+    每一句 text；漲跌幅另外放 chg（text、tone），和卡片牆、個股頁的漲跌同一個樣子（漲紅▲、跌綠▼）。
+
+    >>> facts = prediction_facts({"ret6": -3.25, "volume_ratio60": 5.31, "notices10": 6})
+    >>> [(f["text"], f["chg"]) for f in facts]   # doctest: +NORMALIZE_WHITESPACE
+    [('近 6 個交易日', {'text': '▼3.2%', 'tone': 'down'}), ('成交量是前 60 日平均的 5.3 倍', None),
+     ('近 10 個交易日被列注意 6 天', None)]
+    >>> [f["text"] for f in prediction_facts({"ret6": None, "volume_ratio60": None, "notices10": 0})]
+    ['近 10 個交易日沒被列注意']
+    """
+    facts = []
+    if row.get("ret6") is not None:
+        facts.append({"text": "近 6 個交易日", "chg": {"text": charts.pct_text(row["ret6"], 1), "tone": charts.tone(row["ret6"])}})
+    if row.get("volume_ratio60") is not None:
+        facts.append({"text": f"成交量是前 60 日平均的 {row['volume_ratio60']:.1f} 倍", "chg": None})
+    n = row.get("notices10") or 0
+    facts.append({"text": f"近 10 個交易日被列注意 {n} 天" if n else "近 10 個交易日沒被列注意", "chg": None})
+    return facts
+
+
+def prediction_rows(rows: list[dict], key: str, hit_key: str) -> list[dict]:
+    """預測的一組（一檔一列）：名稱、機率（pct 整數 %、width 長條寬度＝機率）、點開看的數字、
+    答案（result：hit 中、miss 沒中，還不知道是空字串；選到過去的日子才會有）。
+
+    >>> r = prediction_rows([{"stock_id": "2471", "stock_name": "資通", "p_notice": 0.574, "hit": False,
+    ...                       "ret6": None, "volume_ratio60": None, "notices10": 2}], "p_notice", "hit")[0]
+    >>> r["id"], r["name"], r["pct"], r["width"], r["result"]
+    ('2471', '資通', 57, 57.4, 'miss')
+    """
+    return [{"id": r["stock_id"], "name": r["stock_name"], "pct": percent(r[key], 1), "width": round(r[key] * 100, 1),
+             "facts": prediction_facts(r), "result": {True: "hit", False: "miss"}.get(r[hit_key], "")} for r in rows]
+
+
+def prediction_block(stats: dict) -> dict:
+    """統計頁「未來幾日」的預測：這天收盤後預測下一個交易日（target_date，沒有預測為 None）；
+    notice 明天可能被列注意、punish 聽牌的明天可能觸發處置（機率都 ≥ threshold）；
+    accuracy：近 30 個交易日預測的準確率（機率 ≥ 門檻的幾檔、幾成真的被列；基準：被列的隔天再被列幾成），還沒有答案為 None。
+
+    >>> b = prediction_block({"predict_threshold": 0.5, "predictions": {"target_date": datetime.date(2026, 12, 18),
+    ...     "notice": [], "punish": []}, "prediction_accuracy": {"days": 29, "flagged": 190, "hits": 108,
+    ...     "listed": 600, "listed_hits": 241}})
+    >>> b["threshold"], b["weekday"], b["accuracy"]
+    (50, '五', {'days': 29, 'flagged': 190, 'tenths': 6, 'baseline_tenths': 4})
+    """
+    pred, acc = stats["predictions"], stats["prediction_accuracy"]
+    target, flagged = pred["target_date"], acc["flagged"]
+    return {
+        "target_date": target,
+        "weekday": weekday(target) if target else "",
+        "threshold": percent(stats["predict_threshold"], 1),
+        "notice": prediction_rows(pred["notice"], "p_notice", "hit"),
+        "punish": prediction_rows(pred["punish"], "p_punish", "punish_hit"),
+        "accuracy": {"days": acc["days"], "flagged": flagged, "tenths": tenths(acc["hits"], flagged),
+                     "baseline_tenths": tenths(acc["listed_hits"], acc["listed"])} if flagged else None,
+    }
+
+
 def fill_periods(rows: list[dict], start: datetime.date | None = None, day: datetime.date | None = None) -> list[datetime.date]:
     """每週新增處置的橫軸（每週的星期一）：沒有處置的週也要有一格（補 0）。
     從 start 那週連到 day 那週（或最後一個已公布的那週，取晚的）。
@@ -1322,6 +1380,7 @@ def stats_page(cards: list[dict], stats: dict) -> dict:
         "tomorrow": tomorrow_limits(cards, next_day),
         "release_days": RELEASE_DAYS,
         "releases": release_rows(cards, next_days[:RELEASE_DAYS]),
+        "prediction": prediction_block(stats),
         # 歷史統計：三個問題
         "one": chance(stats["episodes"]),
         "after_days": stats["after_days"],

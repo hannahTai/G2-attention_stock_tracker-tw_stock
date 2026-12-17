@@ -22,6 +22,7 @@ dependencies = [
     "trafilatura>=2.0",           # 新聞網頁：抽 meta 摘要、正文（正文只在記憶體裡用，不存）
     "sentence-transformers>=5.0", # 新聞 RAG：本機跑 bge-m3 把新聞（標題＋新聞摘要）轉成向量（embedding）
     "torch>=2.6",                 # sentence-transformers 要用；從下面的 pytorch-cpu 裝 CPU 版（比預設的 CUDA 版小約 2 GB）
+    "scikit-learn>=1.6",
 ]
 
 [build-system]

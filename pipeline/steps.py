@@ -24,6 +24,7 @@ from common.config import (
 )
 from crawler import producer as crawler_producer
 from crawler import task as crawler_task
+from predict import producer as predict_producer
 from transform import producer as transform_producer
 
 
@@ -55,6 +56,7 @@ STEPS: dict[str, Step] = {
     "crawl_twse_notice": Step(crawler_producer.build_notice_jobs, "crawl_twse", SLEEP_SECONDS, takes_daily=True),
     "transform_twse": Step(ignore_refetch(transform_producer.build_twse_jobs), "transform"),
     "analyze": Step(ignore_refetch(analyze_producer.build_jobs), "analyze"),
+    "predict": Step(ignore_refetch(predict_producer.build_jobs), "predict"),   # 只做最後一天：預測下一個交易日
     # 新聞線：觀測站（清單 → 全文 → 整理）、新聞（FinMind 清單 → 網頁 → 整理）兩條平行（DAG 裡）
     "crawl_mops_list": Step(crawler_producer.build_mops_jobs, "crawl_mops", SLEEP_SECONDS_MOPS),
     "crawl_mops_detail": Step(crawler_producer.build_detail_jobs, "crawl_mops", SLEEP_SECONDS_MOPS),

@@ -199,6 +199,14 @@ services:
     command: ["celery", "-A", "common.worker", "worker", "-Q", "analyze", "--concurrency", "2",
               "--hostname", "analyze@tw_stock", "--loglevel", "INFO"]
 
+  # 預測（predict/）：股價線 analyze 之後，用到今天的資料訓練、預測明天誰會被列注意；一天一個任務。
+  # 訓練會用好幾個核心：predict/model.py 把 OMP_NUM_THREADS 預設成 2（不在這裡設 environment：會蓋掉 x-app 的整組設定），
+  # 一次做一個，不和 analyze 搶 CPU
+  celery-predict:
+    <<: *celery
+    command: ["celery", "-A", "common.worker", "worker", "-Q", "predict", "--concurrency", "1",
+              "--hostname", "predict@tw_stock", "--loglevel", "INFO"]
+
   # AI（ai/）：Claude API（公告分類、新聞摘要、卡片 AI 摘要）和本機 embedding 模型（新聞 RAG 轉向量、卡片 AI 摘要的查詢向量）；
   # 金鑰 ANTHROPIC_API_KEY 從 .env 讀。只有這個 worker 載入模型（約 2.3 GB 記憶體），模型載入後留在記憶體，下一個任務不用重載。
   # 一次做一個，不要調高：每個子行程各載入一份模型；卡片 AI 摘要也要照日期先後寫，才能沿用前一天的

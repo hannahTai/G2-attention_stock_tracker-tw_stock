@@ -9,8 +9,8 @@ Celery 把「決定要做什麼」和「真的去做」分開，中間用 Rabbit
 ```
 Airflow（排程、決定先做哪一步）
   → 每一步的 producer（列出要做的任務）
-  → RabbitMQ（7 個佇列，任務在這裡排隊）
-  → worker（7 個，各自從自己的佇列拿任務去做）
+  → RabbitMQ（8 個佇列，任務在這裡排隊）
+  → worker（8 個，各自從自己的佇列拿任務去做）
   → PostgreSQL（寫結果）
   → 做完回報給 producer
 ```
@@ -19,8 +19,8 @@ Airflow（排程、決定先做哪一步）
 |---|---|---|
 | Airflow | `dags/`：每條線的步驟、順序、排程、重試 | 經理：排今天的工作順序 |
 | producer | `crawler/`、`transform/`、`analyze/`、`ai/` 各一個 `producer.py`（由 `pipeline/steps.py` 的每一步呼叫） | 主管：寫工作單 |
-| 佇列（RabbitMQ） | 7 個佇列 | 收件匣：工作單在這裡排隊 |
-| worker | 7 個 `celery-*` 容器，一個聽一個佇列 | 員工：從自己的收件匣拿工作單去做 |
+| 佇列（RabbitMQ） | 8 個佇列 | 收件匣：工作單在這裡排隊 |
+| worker | 8 個 `celery-*` 容器，一個聽一個佇列 | 員工：從自己的收件匣拿工作單去做 |
 
 一個任務＝一件小事，例如「抓 11/23 的注意股」「替這則新聞寫摘要」。
 
@@ -30,7 +30,7 @@ Airflow（排程、決定先做哪一步）
 
 ![任務和 worker](images/workers-and-tasks.png)
 
-表裡的「佇列」是任務送進哪個佇列；聽這個佇列的 worker 見下面「7 個 worker」。
+表裡的「佇列」是任務送進哪個佇列；聽這個佇列的 worker 見下面「8 個 worker」。
 
 | 線 | 步驟 | 任務 | 佇列 | 為什麼排在這裡 |
 |---|---|---|---|---|
@@ -40,6 +40,7 @@ Airflow（排程、決定先做哪一步）
 | 股價線 | 4 | `crawl_notice` 注意股、`crawl_punish_watchlist` 注意累計名單、`crawl_company` 公司清單 | `crawl_twse` | 注意股還沒公布時名單是空的；和它一起公布的處置股公布了，空名單才代表真的沒人被列 |
 | 股價線 | 5 | `transform_xxx` 整理證交所的（7 種） | `transform` | 要先抓好 |
 | 股價線 | 6 | `analyze_progress` 還差幾次 | `analyze` | 只讀整理好的資料 |
+| 股價線 | 7 | `predict_notice` 預測明天誰會被列注意 | `predict` | 要用今天的還差幾次 |
 | 新聞線 | 1 | `crawl_announcement` 重大訊息清單 → `crawl_announcement_detail` 全文 | `crawl_mops` | 查哪些公司讀 `stage_watched_stock`（股價線整理好的注意股）；和下一列同時 |
 | 新聞線 | 1 | `crawl_stock_news` 新聞清單 → `crawl_news_detail` 新聞網頁 | `crawl_finmind` → `crawl_news` | 同上 |
 | 新聞線 | 2 | `transform_xxx` 整理重大訊息、新聞（4 種） | `transform` | 要先抓好 |
@@ -83,7 +84,7 @@ AI 這段五個任務都在 `ai` 一個 worker，一次做一個：只有它載�
 | app | 先刪那天、再寫入（同一個交易） |
 | ai | 同一版 prompt 已經有結果的不再問，不會重複花錢 |
 
-## 7 個 worker
+## 8 個 worker
 
 一個 worker 聽一個佇列。三個名字各用在不同地方：Docker 服務（`wsl docker compose restart`）、Celery worker 名稱（Flower、`job_run.worker`）、佇列（RabbitMQ、送任務時指定）。
 
@@ -95,6 +96,7 @@ AI 這段五個任務都在 `ai` 一個 worker，一次做一個：只有它載�
 | `celery-crawl-news` | `crawl_news@tw_stock` | `crawl_news` | 打開新聞網頁 | 4 | 分散在十幾個網站 |
 | `celery-transform` | `transform@tw_stock` | `transform` | raw → stage | 4 | 只碰資料庫 |
 | `celery-analyze` | `analyze@tw_stock` | `analyze` | 算還差幾次 | 2 | 只碰資料庫 |
+| `celery-predict` | `predict@tw_stock` | `predict` | 訓練、預測明天誰會被列注意 | 1 | 訓練用好幾個核心（OMP_NUM_THREADS＝2），一天只有一個任務 |
 | `celery-ai` | `ai@tw_stock` | `ai` | 呼叫 Claude、用 bge-m3 轉向量、寫卡片摘要 | 1 | 模型吃 2.3 GB 記憶體，每多一個就多載一份；卡片摘要要照日期先後寫 |
 
 **為什麼要分這麼多個**：Celery 的「同時做幾個」設在 worker 上，所以每個來源要自己的速度，就要自己的佇列和 worker。只用一個佇列會：

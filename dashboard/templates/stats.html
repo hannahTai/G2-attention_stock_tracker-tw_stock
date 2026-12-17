@@ -35,6 +35,21 @@
   {% else %}<div class="rel-row">{{ row }}</div>{% endif %}
 </li>
 {%- endmacro %}
+{# 預測的一組：一檔一列（名稱膠囊｜機率長條｜過去的日子標中了沒）；點名稱拉出個股頁，點其他地方展開關鍵數字；
+   沒有到門檻的寫 empty，那天沒有預測（target 是空的）寫「這天沒有預測」 #}
+{% macro pred_list(rows, empty, target) -%}
+{% if not target %}<p class="muted">這天沒有預測。</p>
+{% elif rows %}
+<ol class="rel-list pred">
+  {% for s in rows %}
+  <li><details class="rel"><summary class="rel-row"><a class="pred-name" href="?stock={{ s.id }}&amp;date={{ ymd(day) }}&amp;from=stats">{{ s.name }}<span class="code">{{ s.id }}</span></a>
+    <span class="rel-bar pred" role="img" aria-label="{{ s.name }} 機率 {{ s.pct }}%"><i style="width: {{ s.width }}%"></i><b class="mono">{{ s.pct }}%</b>{% if s.result %}<span class="pred-result {{ s.result }}">{{ '中' if s.result == 'hit' else '沒中' }}</span>{% endif %}</span><span class="chev" aria-hidden="true"></span></summary>
+    <ul class="pred-facts">{% for f in s.facts %}<li>{{ f.text }}{% if f.chg %} <span class="chg {{ f.chg.tone }} mono">{{ f.chg.text }}</span>{% endif %}</li>{% endfor %}</ul>
+  </details></li>
+  {% endfor %}
+</ol>
+{% else %}<p class="muted small">{{ empty }}</p>{% endif %}
+{%- endmacro %}
 <section class="group group-now" aria-labelledby="now-title">
   <h2 class="sr-only" id="now-title">明日與未來幾日</h2>
   <div class="now-grid">
@@ -67,6 +82,27 @@
           {% endfor %}
         </ol>
       </div>
+    </section>
+
+    {# 預測（predict/）：這天收盤後，用機器學習估計下一個交易日誰會被列注意（下排左），聽牌的明天觸發處置（下排右）。
+       只列機率 ≥ 門檻的；選到過去的日子，標出中了沒。準確率只講被列注意（近 30 個交易日、和「被列的隔天再被列」比） #}
+    {% set pr = prediction %}
+    {% set pr_sub %}{% if pr.target_date %}<p class="block-sub"><span class="mono">{{ md(pr.target_date) }}</span> 週{{ pr.weekday }}・機率 ≥ {{ pr.threshold }}% 的</p>{% endif %}{% endset %}
+    <section class="block" aria-labelledby="predict-title">
+      <div class="block-head"><h3 id="predict-title">明天可能被列注意</h3></div>
+      {{ pr_sub }}
+      <div class="box">
+        {{ pred_list(pr.notice, "明天沒有機率 ≥ " ~ pr.threshold ~ "% 的", pr.target_date) }}
+      </div>
+      <p class="note">{% if pr.accuracy %}近 {{ pr.accuracy.days }} 個交易日，機率 ≥ {{ pr.threshold }}% 的 {{ pr.accuracy.flagged }} 檔裡，約 {{ pr.accuracy.tenths }} 成真的被列；被列注意的股票隔天再被列，約 {{ pr.accuracy.baseline_tenths }} 成。{% endif %}機率是用過去的行情和被列紀錄估計的（機器學習），不是股價預測。</p>
+    </section>
+    <section class="block" aria-labelledby="predict-punish-title">
+      <div class="block-head"><h3 id="predict-punish-title">明天可能觸發處置</h3></div>
+      {{ pr_sub }}
+      <div class="box">
+        {{ pred_list(pr.punish, "聽牌的股票，明天觸發處置的機率都不到 " ~ pr.threshold ~ "%", pr.target_date) }}
+      </div>
+      <p class="note">聽牌（差 1 次就處置）的股票，明天觸發處置的機率：只差連續 3 次第 1 款的要被列第 1 款，其他的被列第 1～8 款就會觸發。</p>
     </section>
   </div>
 </section>

@@ -11,6 +11,7 @@ import decimal
 
 import sqlalchemy
 
+from common import date_utils
 from common.rules import WATCH_WINDOW_DAYS
 
 
@@ -208,20 +209,15 @@ def news_by_ids(conn: sqlalchemy.Connection, news_ids: list[str]) -> list[dict]:
 # 都只算上市公司（JOIN app_company，和 app_card.is_company 同一個判斷），只看 day（含）以前的資料
 
 def next_trading_days(conn: sqlalchemy.Connection, day: datetime.date, count: int = 5) -> list[datetime.date]:
-    """day 之後的 count 個交易日。已經有的日子照 app_trading_day；還沒發生的推算：週一～五、扣掉休市日（app_holiday），
-    和規則引擎推算出關日的方法一樣（analyze/engine.py 的 add_future_days）。颱風這種臨時休市要等實際資料才知道。"""
-    sql = """
-        WITH known AS (SELECT MAX(trade_date) AS last_day FROM app_trading_day)
-        SELECT g.d::date
-        FROM generate_series(CAST(:day AS date) + 1, CAST(:day AS date) + :span, INTERVAL '1 day') AS g(d), known k
-        WHERE CASE WHEN g.d::date <= k.last_day
-                   THEN g.d::date IN (SELECT trade_date FROM app_trading_day)
-                   ELSE EXTRACT(ISODOW FROM g.d) < 6 AND g.d::date NOT IN (SELECT holiday_date FROM app_holiday)
-              END
-        ORDER BY 1
-        LIMIT :count
-    """
-    return _dates(conn, sql, day=day, count=count, span=count * 2 + 20)   # 往後找的日曆天數：夠涵蓋 count 個交易日加上連假
+    """day 之後的 count 個交易日。交易日曆已知的日子照實際（app_calendar，含已知沒交易的颱風假）；
+    還沒發生的推算：週一～五、扣掉休市日，加上週末補行交易的（app_holiday 的 is_trading），
+    和規則引擎、預測用同一個函式（date_utils.next_trading_days）。颱風這種臨時休市要等實際資料才知道。"""
+    calendar = dict(conn.execute(sqlalchemy.text("SELECT trade_date, is_trading FROM app_calendar WHERE trade_date > :day"),
+                                 {"day": day}).fetchall())
+    holidays = conn.execute(sqlalchemy.text("SELECT holiday_date, is_trading FROM app_holiday WHERE holiday_date > :day"),
+                            {"day": day}).fetchall()
+    closed = {d for d, trading in holidays if not trading}
+    return date_utils.next_trading_days(day, calendar, closed, count, {d for d, trading in holidays if trading})
 
 
 def first_full_history_day(conn: sqlalchemy.Connection) -> datetime.date | None:
@@ -430,3 +426,47 @@ def punish_by_industry(conn: sqlalchemy.Connection, start: datetime.date, day: d
         LIMIT :count
     """
     return _records(conn, sql, start=start, day=day, count=count)
+
+
+# ---------- 預測（統計頁「未來幾日」）----------
+def notice_predictions(conn: sqlalchemy.Connection, day: datetime.date, threshold: float) -> dict:
+    """day 收盤後做的預測（predict/ 寫的 app_notice_prediction）：
+    target_date 預測哪一天（那天沒有預測為 None）；
+    notice：明天被列注意的機率（p_notice）≥ threshold 的上市公司，機率高的在前；
+    punish：聽牌的明天觸發處置的機率（p_punish，app_prediction_result 依差的那一路選第 1 款或第 1～8 款）≥ threshold 的，機率高的在前。
+    每列有名稱、機率、網頁點開看的三個數字（ret6、volume_ratio60、notices10），和答案 hit、punish_hit（還不知道是 None）。"""
+    target = _dates(conn, "SELECT MAX(target_date) FROM app_notice_prediction WHERE trade_date = :day", day=day)
+    if not target:
+        return {"target_date": None, "notice": [], "punish": []}
+    sql = """
+        SELECT r.stock_id, COALESCE(c.short_name, r.stock_id) AS stock_name, r.p_notice, r.p_punish,
+               r.ret6, r.volume_ratio60, r.notices10, r.hit, r.punish_hit
+        FROM app_prediction_result r
+        LEFT JOIN app_company c ON c.company_id = r.stock_id
+        WHERE r.trade_date = :day AND (r.p_notice >= :threshold OR r.p_punish >= :threshold)
+        ORDER BY r.p_notice DESC, r.stock_id
+    """
+    rows = _records(conn, sql, day=day, threshold=threshold)
+    return {
+        "target_date": target[0],
+        "notice": [r for r in rows if r["p_notice"] >= threshold],
+        "punish": sorted((r for r in rows if (r["p_punish"] or 0) >= threshold), key=lambda r: (-r["p_punish"], r["stock_id"])),
+    }
+
+
+def prediction_accuracy(conn: sqlalchemy.Connection, start: datetime.date, day: datetime.date, threshold: float) -> dict:
+    """start～day 做的預測裡已經知道答案的：days 幾天、flagged 機率 ≥ threshold 幾檔、hits 其中真的被列幾檔；
+    基準：listed 當天被列的有幾檔、listed_hits 其中下一個交易日又被列幾檔（「昨天被列的再猜一次」）。
+    包含上線前回算的（backfilled）：都只用那天以前的資料訓練。"""
+    sql = """
+        SELECT COUNT(DISTINCT r.trade_date) AS days,
+               COUNT(*) FILTER (WHERE r.p_notice >= :threshold) AS flagged,
+               COUNT(*) FILTER (WHERE r.p_notice >= :threshold AND r.hit) AS hits,
+               COUNT(n.stock_id) AS listed,
+               COUNT(n.stock_id) FILTER (WHERE r.hit) AS listed_hits
+        FROM app_prediction_result r
+        LEFT JOIN app_notice_history n ON n.trade_date = r.trade_date AND n.stock_id = r.stock_id
+        WHERE r.trade_date BETWEEN :start AND :day AND r.hit IS NOT NULL
+    """
+    return _records(conn, sql, start=start, day=day, threshold=threshold)[0]
+

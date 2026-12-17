@@ -46,10 +46,10 @@ def test_all_dags_load(dags):
 
 def test_stock_line_branches_on_trading_day(dags):
     dag = dags["tw_stock_stock_line"]
-    path = ["start", *TWSE[:2], "check_trading_day", *TWSE[2:], "transform_twse", "analyze", "end"]
+    path = ["start", *TWSE[:2], "check_trading_day", *TWSE[2:], "transform_twse", "analyze", "predict", "end"]
     assert all(upstream(dag, after) == {before} for before, after in zip(path, path[1:], strict=False) if after != "end")
     assert upstream(dag, "skip_no_trading") == {"check_trading_day"}                       # 休市走這條
-    assert upstream(dag, "end") == {"analyze", "skip_no_trading"}                          # 兩條路在 end 匯合
+    assert upstream(dag, "end") == {"predict", "skip_no_trading"}                          # 兩條路在 end 匯合
     assert dag.get_task("end").trigger_rule == "none_failed_min_one_success"
     check = dag.get_task("check_trading_day")
     assert check.task_type == "StepBranchOperator"                                          # 臨時容器印 trading/closed/unknown
@@ -58,13 +58,15 @@ def test_stock_line_branches_on_trading_day(dags):
     assert rules == {"crawl_twse_calendar": "all_success", "crawl_twse_stock_price": "none_skipped",   # 一份沒抓到照樣抓下一份
                      "check_trading_day": "all_done",          # 證交所一時連不上也照樣看是不是交易日（unknown 照常往下）
                      "crawl_twse_punish": "none_skipped", "crawl_twse_notice": "none_skipped",   # check 失敗＝unknown
-                     "transform_twse": "none_skipped", "analyze": "all_success"}   # analyze 缺資料會自己拒絕那天
+                     "transform_twse": "none_skipped", "analyze": "all_success",   # analyze 缺資料會自己拒絕那天
+                     "predict": "all_success"}
     retries = {t: (dag.get_task(t).retries, dag.get_task(t).retry_delay.total_seconds() // 60) for t in path[1:-1]}
     assert retries == {"crawl_twse_calendar": (2, 15), "crawl_twse_stock_price": (4, 30), "check_trading_day": (2, 15),
                        "crawl_twse_punish": (4, 60), "crawl_twse_notice": (4, 60),          # 等證交所公布：每小時重試
-                       "transform_twse": (2, 15), "analyze": (2, 15)}                       # 資料庫、worker 一時出狀況
+                       "transform_twse": (2, 15), "analyze": (2, 15), "predict": (2, 15)}   # 資料庫、worker 一時出狀況
     assert check.inherits_from_skipmixin                                                    # 清掉重跑時跳過的照樣跳過
-    assert [o.uri for o in dag.get_task("analyze").outlets] == ["tw_stock://stage/notice"]
+    assert [o.uri for o in dag.get_task("analyze").outlets] == ["tw_stock://stage/notice"]   # 新聞線看 analyze，predict 失敗不影響
+    assert dag.get_task("predict").outlets == []
     assert "dag_run.logical_date or dag_run.run_after" in dag.get_task("analyze").command   # 同一輪每一步同一天
     assert '"0 18 * * *"' in (DAG_FOLDER / "tw_stock_stock_line.py").read_text(encoding="utf-8")   # 每天都排，休市由 check_trading_day 判斷
 
@@ -92,6 +94,7 @@ def test_backfill_runs_news_after_stock_without_retry_or_signal(dags):
     assert all(t.retries == 0 and t.execution_timeout is None for t in dag.tasks)          # 回補不重試、沒有時間上限
     assert dag.get_task("analyze").outlets == []                                           # 回補不觸發新聞線
     assert "check_trading_day" not in dag.task_ids                                          # 一段期間：不用關卡
+    assert "predict" not in dag.task_ids                                                    # 過去的日子用 predict/backtest.py 回算
     assert upstream(dag, "end") == {"analyze", "ai_card"}                                  # 哪一條失敗，這一輪就算失敗
     assert "{{ params.start }}" in dag.get_task("crawl_twse_calendar").command
 

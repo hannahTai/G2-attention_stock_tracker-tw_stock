@@ -113,13 +113,14 @@ def daily_stock_line() -> None:
 
         start → crawl_twse_calendar → crawl_twse_stock_price → check_trading_day ┬→ skip_no_trading ──────────────────┐
                                                                                  └→ crawl_twse_punish → crawl_twse_notice ┤
-                                                                                    → transform_twse → analyze ───────────┴→ end
+                                                                                    → transform_twse → analyze → predict ─┴→ end
 
     - check_trading_day 分岔：休市（假日、週末、平常的週六）走 skip_no_trading，後面不打證交所、不重試、不觸發新聞線
       （不知道是不是交易日的，例如平日卻沒有收盤行情，照常往下）
     - 抓資料的步驟和 transform_twse 前一步失敗也照做（keep_going）：有一份沒抓到（例如注意累計名單一直沒更新）照樣抓下一份、
       整理抓到的、算還差幾次（和以前一樣）。真的缺了算不了的（注意股、處置股），analyze 會拒絕那天、失敗，整輪算失敗；
-      只缺不影響還差幾次的（收盤行情、注意累計名單），整輪是綠的、那一步是紅的（Airflow 的格子上看得到）。
+      只缺不影響還差幾次的（收盤行情、注意累計名單），整輪是綠的、那一步是紅的（Airflow 的格子上看得到）；
+      沒有收盤行情的那天 predict 跳過、不算失敗（統計頁那天寫「這天沒有預測」）。
       注意累計名單晚公布時，注意股那一步會一直重試，整理、算還差幾次跟著等（少見，最晚 22:00 多一點）
     - 重試：
       開休市日期：證交所一時連不上，15 分鐘後重試、最多 2 次；check_trading_day、整理、算還差幾次也是（資料庫、worker 一時出狀況）
@@ -128,6 +129,8 @@ def daily_stock_line() -> None:
       注意股（含注意累計名單）：通常和處置股一起公布，偶爾名單晚一點，每小時重試、最多 4 次（注意累計名單只有最新一份，
       錯過就補不回來）。處置股、注意股通常一起好：平常 22:00 多一點就跑完；兩個都很晚才好的少見情況會跑過 23:00，
       那天 23:00 的檢查會報（隔天的檢查看得到結果）
+    - predict：analyze 之後，用到今天的資料訓練、預測下一個交易日誰會被列注意（predict/）。失敗不影響新聞線
+      （新聞線看的是 analyze 的 STAGE_READY），但整輪會是紅的；15 分鐘後重試、最多 2 次
     - analyze 成功就更新 STAGE_READY，觸發一次新聞線（處理今天：處置股、注意股都很晚才好、跑過午夜的少見情況，
       觸發的那次處理的是隔天，前一天的新聞、卡片由之後的新聞線補：清單和卡片都往前看 7 天）
     """
@@ -145,12 +148,13 @@ def daily_stock_line() -> None:
                       step("crawl_twse_punish", keep_going=True, **retry(4, 60)),   # check_trading_day 失敗也照抓（當成 unknown）
                       step("crawl_twse_notice", keep_going=True, **retry(4, 60)),
                       step("transform_twse", keep_going=True, **retry(2, 15)),
-                      step("analyze", outlets=[STAGE_READY], **retry(2, 15)), end)
+                      step("analyze", outlets=[STAGE_READY], **retry(2, 15)), step("predict", **retry(2, 15)), end)
     check >> empty("skip_no_trading") >> end
 
 
 def stock_line(span: str):
     """回補用的股價線（一段期間）：證交所四步依序 → 整理 → 算還差幾次。回傳最後一步（analyze）。
+    不預測（predict 只做「今天 → 明天」；過去的日子用 predict/backtest.py 回算）。
     不分岔（每一天的任務自己會看是不是交易日）、不重試、不觸發新聞線；抓資料部分失敗照樣往下（keep_going）。"""
     steps = [
         step("crawl_twse_calendar", span),

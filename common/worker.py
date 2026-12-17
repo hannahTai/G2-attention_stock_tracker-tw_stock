@@ -7,12 +7,13 @@
     celery -A common.worker worker -Q transform --concurrency 4    # 整理（transform）：可以同時做好幾個
     celery -A common.worker worker -Q analyze --concurrency 2      # 計算（analyze）：同上
     celery -A common.worker worker -Q ai --concurrency 1           # AI（ai/）：Claude API 和本機 embedding 模型，一次做一個
+    celery -A common.worker worker -Q predict --concurrency 1      # 預測（predict/）：訓練模型會用好幾個核心，一次做一個
 
-docker-compose.yml 已經把這七個 worker（服務 celery-crawl-twse、celery-crawl-mops、celery-crawl-finmind、celery-crawl-news、
-celery-transform、celery-analyze、celery-ai）
+docker-compose.yml 已經把這八個 worker（服務 celery-crawl-twse、celery-crawl-mops、celery-crawl-finmind、celery-crawl-news、
+celery-transform、celery-analyze、celery-ai、celery-predict）
 和 RabbitMQ、Flower 都寫好，平常用 docker compose 啟動就好。
 
-任務：crawler/task.py、transform/task.py、analyze/task.py、ai/task.py 裡每個函式都用 @app.task 註冊成 Celery 任務
+任務：crawler/task.py、transform/task.py、analyze/task.py、ai/task.py、predict/task.py 裡每個函式都用 @app.task 註冊成 Celery 任務
 （base 是 Job；打證交所的用 TwseJob、觀測站的用 MopsJob、FinMind 的用 FinmindJob、新聞網站的用 NewsDetailJob），
 名稱就是「模組.函式」，例如 crawler.task.crawl_notice（Flower、RabbitMQ 上看到的就是這個名字）。
 producer 送任務的寫法和課程一樣：task.crawl_notice.s(date_yyyymmdd="20261113").apply_async(queue="crawl_twse")
@@ -30,11 +31,13 @@ producer 送任務的寫法和課程一樣：task.crawl_notice.s(date_yyyymmdd="
   每個子行程會各載入一份模型（約 2.3 GB 記憶體），而且卡片 AI 摘要要照日期先後寫（沿用前一天的摘要要等前一天寫好；
   某一天遇到 429 被排回去重試時，後一天會先寫，就沒得沿用，只是多問一次 Claude）。
   只有這個 worker 載入模型，其他 worker 不會多佔一份。大量回補（幾千個任務）會讓排程的新聞線排在後面等，挑沒有排程的時段跑。
+- predict：預測明天的注意股（股價線 analyze 之後，一天一個任務）。每次重新訓練三個梯度提升樹，會用好幾個核心
+  （OMP_NUM_THREADS 限制），一次做一個；不放進 analyze 佇列，免得和 analyze 搶 CPU。
 
 結果：用 rpc://（結果經 RabbitMQ 送回給送任務的 producer），producer 等這一批都做完才送下一批
 （沒有 worker 在聽那個佇列就不等了，沒做完的算失敗，見 runner.collect_results）。
 紀錄：每個任務跑完寫一列任務歷史（tw_stock.job_run）；文字 log 另外寫到 LOG_DIR/<worker 名稱>-YYYY-MM-DD.log
-（crawl_twse、crawl_mops、crawl_finmind、crawl_news、transform、analyze、ai，取自 --hostname 的 @ 前面，
+（crawl_twse、crawl_mops、crawl_finmind、crawl_news、transform、analyze、ai、predict，取自 --hostname 的 @ 前面，
 例如 crawl_twse@tw_stock；每天一個檔，留 LOG_KEEP_DAYS 天，見 common/logs.py），畫面上（docker compose logs）照樣看得到。
 """
 import logging
@@ -52,7 +55,7 @@ from common.config import (
 
 app = celery.Celery(
     "tw_stock",
-    include=["crawler.task", "transform.task", "analyze.task", "ai.task"],   # worker 啟動時載入這些模組，任務才會註冊
+    include=["crawler.task", "transform.task", "analyze.task", "ai.task", "predict.task"],   # worker 啟動時載入這些模組，任務才會註冊
     # 密碼裡的 @ : / 會把網址切錯（例如 P@ssw0rd），先編碼
     broker=f"pyamqp://{RABBITMQ_USER}:{urllib.parse.quote(RABBITMQ_PASSWORD, safe='')}@{RABBITMQ_HOST}:{RABBITMQ_PORT}//",
     backend="rpc://",

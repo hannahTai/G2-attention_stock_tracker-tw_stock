@@ -125,9 +125,19 @@ def test_stats_returns_everything_the_page_needs(client, monkeypatch):
     monkeypatch.setattr(queries, "punish_returns", lambda conn, start, day: fake["punish_returns"])
     monkeypatch.setattr(queries, "top_punished", lambda conn, start, day: fake["top_punished"])
     monkeypatch.setattr(queries, "punish_by_industry", lambda conn, start, day: fake["industries"])
+    monkeypatch.setattr(queries, "notice_predictions", lambda conn, day, threshold: fake["predictions"])
+    monkeypatch.setattr(queries, "trading_days", lambda conn, day, count: asked.setdefault("accuracy_days", count) and [
+        datetime.date(2026, 10, 9), day])
+    monkeypatch.setattr(queries, "prediction_accuracy",
+                        lambda conn, start, day, threshold: asked.setdefault("accuracy", (start, threshold))
+                        and fake["prediction_accuracy"])
     body = client.get("/stats").json()
     assert set(body) == {"trade_date", "next_trading_days", "history_start", "new_punish", "after_days", "episodes",
-                         "totals", "punish_returns", "top_punished", "industries"}
+                         "totals", "punish_returns", "top_punished", "industries",
+                         "predict_threshold", "predictions", "prediction_accuracy"}
+    assert body["predict_threshold"] == 0.5 and body["predictions"]["target_date"] == "2026-11-23"
+    assert asked.pop("accuracy_days") == 31                          # 近 30 個交易日的預測（最新一天的答案還不知道，多看一天）
+    assert asked.pop("accuracy") == (datetime.date(2026, 10, 9), 0.5)
     assert body["next_trading_days"][0] == "2026-11-23" and body["after_days"] == 10
     assert body["top_punished"][0]["last_start"] == "2026-11-10" and body["industries"][0]["industry_code"] == "28"
     assert asked == {"punish": datetime.date(2026, 8, 10), "episodes": datetime.date(2026, 8, 10),

@@ -7,12 +7,13 @@
 | crawler | API | `raw_*` | 抓資料，存原文 |
 | transform | `raw_*` | `stage_*` | 整理成表 |
 | analyze | `stage_*` | `app_*` | 規則引擎算離處置還差幾次 |
+| predict | `stage_*`、`app_progress` | `app_notice_prediction` | 機器學習預測下一個交易日誰會被列注意 |
 | ai | `stage_*`、前面的 AI 結果 | `ai_*` | 公告分類、新聞摘要、新聞 RAG、同一件事、卡片 AI 摘要 |
 
 資料線分兩條，各自排程。網站的 VIEW 再把兩邊的結果合起來：
 
 ```
-股價線（證交所）  crawler → raw_* → transform → stage_*（注意股、處置股、收盤行情…）→ analyze → app_*
+股價線（證交所）  crawler → raw_* → transform → stage_*（注意股、處置股、收盤行情…）→ analyze → app_* → predict
                                                     │
                                           stage_watched_stock（要關注哪些股票）
                                                     ↓
@@ -27,7 +28,7 @@ app VIEW（把 app_*、ai_* 合起來）→ API → 網頁
 | 排程 | 每天 18:00（休市日由 check_trading_day 判斷、直接結束；證交所還沒公布就每小時重試，到 22:00） | 每天 08:00、11:00、14:00、17:00、20:00、23:00，加上股價線跑完那一次 |
 | crawler | 證交所（日曆 → 收盤行情 → 處置股 → 注意股，依序） | 觀測站、FinMind、新聞網頁（兩條平行） |
 | transform | 注意股、處置股、注意累計名單、收盤行情、市場成交、開休市日期、公司清單 | 重大訊息（清單、全文）、新聞（清單、網頁） |
-| 最後一步 | analyze（還差幾次） | ai（公告分類、新聞摘要、新聞 RAG、同一件事、卡片 AI 摘要） |
+| 最後一步 | predict（預測明天；在 analyze 還差幾次之後） | ai（公告分類、新聞摘要、新聞 RAG、同一件事、卡片 AI 摘要） |
 | 跑完 | analyze 成功就更新 Asset `tw_stock://stage/notice`，觸發一次新聞線 | 每次都跑（已經抓完整的、30 分鐘內剛抓過的跳過） |
 | 同一時間只跑一輪 | `max_active_runs=1` | `max_active_runs=1` |
 
@@ -48,6 +49,7 @@ Airflow（`dags/`，畫面在 http://localhost:8081）只管排程和順序：�
 1. **crawler**：證交所分步驟依序（後面要靠前面判斷那天是不是交易日）：`crawl_twse_calendar` 開休市日期、市場成交 → `crawl_twse_stock_price` 收盤行情 → `check_trading_day` 分岔：休市（假日、週末、平常的週六）走 `skip_no_trading`，後面全部跳過（只抓了開休市日期、收盤行情那兩下；不抓處置股、注意股，不重試、不觸發新聞線）；平日卻沒有收盤行情的，例如颱風假還沒確認，照常往下→ `crawl_twse_punish` 處置股 → `crawl_twse_notice` 注意股、注意累計名單、上市公司清單。某一份抓失敗就記下來，繼續抓下一份，下一步照樣做。收盤行情 14:30 就有了；處置股、注意股 17:30～17:45 才公布，萬一還沒公布，處置股那一步失敗：每小時重試一次、最多 4 次（到 22:00 多一點）。注意股（含注意累計名單）通常一起公布，偶爾名單晚一點：也是每小時重試、最多 4 次（注意累計名單只有最新一份，錯過就補不回來）。開休市日期是證交所一時連不上才會失敗：15 分鐘後重試、最多 2 次；收盤行情 14:30 就公布了，18:00 抓不到是證交所出狀況：30 分鐘後重試、最多 4 次（到 20:00 左右）。平常 22:00 多一點就跑完；處置股、注意股都很晚才好的少見情況會跑過 23:00，那天的檢查會報，隔天看得到結果。最後的 `end` 接在 `analyze`（休市是 `skip_no_trading`）後面：算不出還差幾次（例如注意股、處置股沒抓到）這一輪就算失敗；只缺不影響還差幾次的（收盤行情、注意累計名單），這一輪是綠的、那一步是紅的，要看 Airflow 上的格子。
 2. **transform**（`transform_twse`）：每份 raw 整理成 stage。crawler 有失敗照樣跑（raw 沒抓到就跳過）；程式出錯（例如官方改了欄位）就不跑 analyze。
 3. **analyze**：先確認往前 30 個交易日的交易日、注意股、處置股都有資料，缺一天那天就不算（會算錯）；再算每檔離處置還差幾次。成功就觸發一次新聞線。
+4. **predict**：用到今天為止的資料重新訓練三個模型（被列注意、被列第 1～8 款、被列第 1 款），預測下一個交易日每檔上市公司被列的機率，寫進 `app_notice_prediction`（重跑換掉那天的）。只做這一輪的最後一天；那天沒有收盤行情、或之前的交易日還不夠訓練就跳過、不算失敗；失敗 15 分鐘後重試、最多 2 次，不影響新聞線（新聞線看的是 analyze）。回補不預測，過去的日子用 `uv run python -m predict.backtest --start YYYYMMDD` 回算（walk-forward：每天只用那天以前的資料訓練，標成 backfilled；不蓋掉當天實際算的）。
 
 **新聞線**（`tw_stock_news_line`，08:00、11:00、14:00、17:00、20:00、23:00，加上股價線跑完那一次）：讀 `stage_watched_stock` 決定查哪些公司，分兩條平行，最後一起寫卡片：
 
@@ -168,6 +170,7 @@ uv run python -m pipeline.steps analyze        --start 20261113 --end 20261113
 ```
 uv run python -m pipeline.steps analyze                 # 只跑一步（今天；可加 --start、--end，crawler 可加 --refetch）
 uv run python -m analyze.backtest                       # 回測
+uv run python -m predict.backtest --start 20260415      # 預測的 walk-forward 回算（寫進資料表；加 --dry-run 只印準確率）
 uv run pytest                                           # 測試（連不到 PostgreSQL 的整合測試自動跳過）
 uv run python scripts/check_health.py                   # 檢查股價線的結果、網站、備份（Airflow 每天 23:00 跑；手動加 --notify 跳 Windows 通知）
 uv run python scripts/ai_report.py                      # AI 最近 7 天：每個版本問幾筆、重問幾成、失敗幾次、花多少、幾成沒通過檢查（可加 --days 30）

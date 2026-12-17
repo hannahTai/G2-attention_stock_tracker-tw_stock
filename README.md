@@ -14,6 +14,8 @@ TibaMe 資料工程專題（NKR204），個人製作。2026/11 起實作，預�
 
 **本專案每個交易日替每檔注意股與處置股產生一張卡片**，只放可指回原文的事實：注意款次、四條累計路徑還差幾次（列出計入的日期）、處置條件與措施、幾號出關、公開資訊（重大訊息）。
 
+**預測：** 每個交易日收盤後，用機器學習估計下一個交易日哪些上市公司會被列注意、聽牌的哪些會觸發處置（機率，附近 30 個交易日的準確率）；是用過去的行情和被列紀錄估計，不是股價預測。
+
 **不做的事：** 不預測漲跌、不推薦買賣、不判斷是否涉及炒作。範圍限上市公司股票（不含權證、ETF）。
 
 ---
@@ -58,7 +60,7 @@ Source → Ingest → Storage → Process → Serve → Observe
 | 個股卡片 | 狀態和收盤價、AI 摘要、股價走勢（近 30／60／90 個交易日收盤價可切換，標出被列注意的日子、處置期間）、四條路徑還差幾次（離處置還差幾次，列出計入的日期）、近 30 個營業日的新聞（新聞資訊）和公告（公開資訊）、注意紀錄、處置紀錄（幾號出關）；後四區預設收起來，標題旁寫幾則 |
 | 首頁 | 監控畫面風格的報價牆（網站首頁 `/`）：卡片牆上的股票散在會捲動的格子裡（每格有收盤價和漲跌），點一檔停下捲動、看狀態、還差幾次、處置資訊，再從下方拉出個股頁；主標框的分頁按鈕可以多選，篩選牆上亮哪幾區（預設全選）。每頁右上角有交易日選單、資料日期、深淺色切換 |
 | 卡片牆 | 依狀態分組的列表，每間上市公司一列（不含權證、ETF），點一列從下方拉出個股頁、不換頁；分頁（急迫的在前）：全部、處置中、明日出關、即將處置、聽牌、差 2 次、當日被列、冷卻中（近 30 個交易日被列過、沒再累積，寫上次被列和哪天移出名單）；另可只看當日注意股、當日出關、第一次處置、第二次處置 |
-| 統計頁 | 標題列四個分頁：首頁／卡片牆／未來幾日／歷史統計（統計頁兩個分頁之間切換不整頁重新載入）。未來幾日：明天交易限制（處置中、即將處置、聽牌幾檔）、未來 5 個交易日哪天出關（每天幾檔）；兩塊都點開列出是哪幾檔，點股票從下方拉出個股頁。歷史統計（8/10 新制以來）給一般投資人看：分上下兩半，各有一個小標題。上半「聽牌的股票，後來怎麼了？」：三格重點，再回答三個問題，每個都附比較的對象：聽牌之後最後會被處置嗎（幾次裡幾次）、聽牌之後 10 個交易日股價怎麼走（後來被處置的、沒被處置的、後來被處置那幾段時間的加權指數）、最近處置股多不多（每週直條圖＋平均線，本週和平均比）；下半「其他統計」：概況（被列注意幾檔、處置幾次、第二次處置幾次、被列注意的幾成之後被處置）、處置期間和出關後 5 個交易日的股價（和大盤比）、最常被處置的 10 檔（點了拉出個股頁）、被處置最多次的 8 個產業。漲跌都寫平均＋10 次裡約幾次下跌，長條以 0 為中線（漲往右紅、跌往左綠）。只寫過去的數字和次數，不預測、不給建議 |
+| 統計頁 | 標題列四個分頁：首頁／卡片牆／未來幾日／歷史統計（統計頁兩個分頁之間切換不整頁重新載入）。未來幾日：明天交易限制（處置中、即將處置、聽牌幾檔）、未來 5 個交易日哪天出關（每天幾檔）；兩塊都點開列出是哪幾檔，點股票從下方拉出個股頁。下排兩塊：「明天可能被列注意」（機器學習估計的機率 ≥ 50% 的上市公司）、「明天可能觸發處置」（聽牌的），點開看近 6 日漲幅、成交量是均量幾倍、近 10 天被列幾天；底下一句近 30 個交易日的準確率，和「被列的隔天再被列」比；選到過去的日子標出中了沒。歷史統計（8/10 新制以來）給一般投資人看：分上下兩半，各有一個小標題。上半「聽牌的股票，後來怎麼了？」：三格重點，再回答三個問題，每個都附比較的對象：聽牌之後最後會被處置嗎（幾次裡幾次）、聽牌之後 10 個交易日股價怎麼走（後來被處置的、沒被處置的、後來被處置那幾段時間的加權指數）、最近處置股多不多（每週直條圖＋平均線，本週和平均比）；下半「其他統計」：概況（被列注意幾檔、處置幾次、第二次處置幾次、被列注意的幾成之後被處置）、處置期間和出關後 5 個交易日的股價（和大盤比）、最常被處置的 10 檔（點了拉出個股頁）、被處置最多次的 8 個產業。漲跌都寫平均＋10 次裡約幾次下跌，長條以 0 為中線（漲往右紅、跌往左綠）。只寫過去的數字和次數，不預測、不給建議 |
 
 線框圖見 [`docs/images/`](docs/images/)，詳細定義見 [`docs/proposal.md`](docs/proposal.md) 第 5 節。
 卡片網站實際畫面：[`docs/images/web-0-home.png`](docs/images/web-0-home.png)（首頁）、[`docs/images/web-1-card-wall.png`](docs/images/web-1-card-wall.png)（卡片牆）、[`docs/images/web-3-stock-card.png`](docs/images/web-3-stock-card.png)（個股卡片）。
@@ -80,6 +82,12 @@ analyze/                    分析：stage → app（同樣的 producer → task
 ├─ task.py                    task：analyze_progress(date_yyyymmdd)，一天一個任務
 ├─ engine.py                  規則引擎：依要點第六條算還差幾次、若再列注意的處置日期、幾號出關
 └─ backtest.py                回測（Observe）：引擎預測的處置 vs 真實處置公告
+predict/                    預測：stage、app_progress → app_notice_prediction（同樣的 producer → task 寫法）
+├─ producer.py                producer：只產生一個任務（這一輪的最後一天）
+├─ task.py                    task：predict_notice(date_yyyymmdd)，訓練、預測下一個交易日、寫入
+├─ features.py                特徵（漲幅、量是均量幾倍、被列紀錄、還差幾次）和答案（下一個交易日有沒有被列）
+├─ model.py                   三個梯度提升樹（被列注意、被列第 1～8 款、被列第 1 款），isotonic 校正機率
+└─ backtest.py                walk-forward 回算過去每一天（只用那天以前的資料訓練），寫進資料表、印準確率
 ai/                         AI 項目：只讀 stage 和前面的 AI 結果，呼叫 LLM、存進 ai_* 表（同樣的 producer → task → client → repository 寫法；
                             新聞摘要例外：全文不存，當場用 crawler/client.py 重抓網頁）
 ├─ producer.py                producer：產生任務清單（公告、新聞、每天的向量、同一件事、卡片，各自還沒做過的）
@@ -125,7 +133,7 @@ dags/                       Airflow 的 DAG：股價線、新聞線、回補、�
 
 ### Docker Compose（一鍵啟動）
 
-PostgreSQL、RabbitMQ、7 個 Celery worker、Flower、Airflow、資料 API、網頁全部用 Docker 跑（Docker 裝在 WSL 裡，在 PowerShell 要打 `wsl docker compose …`）：
+PostgreSQL、RabbitMQ、8 個 Celery worker、Flower、Airflow、資料 API、網頁全部用 Docker 跑（Docker 裝在 WSL 裡，在 PowerShell 要打 `wsl docker compose …`）：
 
 ```bash
 cp .env.example .env                                # 填入密碼（資料庫、RabbitMQ、Flower、AIRFLOW_JWT_SECRET、HOST_PROJECT_DIR 一定要填；AI 項目要 ANTHROPIC_API_KEY，沒填就跳過）
@@ -138,7 +146,7 @@ wsl docker compose up -d --build --remove-orphans       # 啟動（第一次會�
 開發時 `.env` 的 `COMPOSE_FILE` 把 `docker-compose.local.yml` 疊上來：程式碼直接掛進容器，api、web 存檔自動重載；改了任務的程式要重啟 worker：
 
 ```bash
-wsl docker compose restart celery-crawl-twse celery-crawl-mops celery-crawl-finmind celery-crawl-news   celery-transform celery-analyze celery-ai
+wsl docker compose restart celery-crawl-twse celery-crawl-mops celery-crawl-finmind celery-crawl-news   celery-transform celery-analyze celery-ai celery-predict
 ```
 
 | 服務 | 網址 |
@@ -151,8 +159,8 @@ wsl docker compose restart celery-crawl-twse celery-crawl-mops celery-crawl-finm
 
 只有網頁（8502）開給別台電腦（同一個網路的手機、筆電）；資料庫、RabbitMQ、Flower、Airflow、資料 API 只開在這台電腦。網頁的容器不拿 `.env`（不連資料庫、不用金鑰）。
 
-7 個 worker 各聽一個佇列（`crawl_twse`、`crawl_mops`、`crawl_finmind`、`crawl_news`、`transform`、`analyze`、`ai`），各自控制速度：打外部網站的一次做一個、做完等一下，只碰資料庫的同時做好幾個。
-worker 的 log 在 `data/logs/`，每天一個檔、留 30 天：`crawl_twse-…`、`crawl_mops-…`、`crawl_finmind-…`、`crawl_news-…`、`transform-…`、`analyze-…`、`ai-…`（七個 worker）；每一步（Airflow 的 task）的 log 在 Airflow 畫面上（`data/airflow/logs/`）。每個任務每跑一次另外記一列在 `tw_stock.job_run`（任務歷史，永久保留）。
+8 個 worker 各聽一個佇列（`crawl_twse`、`crawl_mops`、`crawl_finmind`、`crawl_news`、`transform`、`analyze`、`predict`、`ai`），各自控制速度：打外部網站的一次做一個、做完等一下，只碰資料庫的同時做好幾個。
+worker 的 log 在 `data/logs/`，每天一個檔、留 30 天：`crawl_twse-…`、`crawl_mops-…`、`crawl_finmind-…`、`crawl_news-…`、`transform-…`、`analyze-…`、`predict-…`、`ai-…`（八個 worker）；每一步（Airflow 的 task）的 log 在 Airflow 畫面上（`data/airflow/logs/`）。每個任務每跑一次另外記一列在 `tw_stock.job_run`（任務歷史，永久保留）。
 
 ### 本機（不用 Docker 跑程式，資料庫還是要有）
 

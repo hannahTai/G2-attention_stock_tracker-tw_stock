@@ -80,7 +80,7 @@ window.Sheet = {
 
 // 卡片牆（.row 的名稱）、未來幾日（點開列出的股票 .rel-stocks）、歷史統計（最常被處置的股票 .rank-hb）：點一檔拉出面板，網址跟著換
 (() => {
-  const LINKS = '.row .nm a, .rel-stocks a, .rank-hb a';
+  const LINKS = '.row .nm a, .rel-stocks a, .rank-hb a, a.pred-name';
   if (!document.querySelector('.row, #stats-body')) return;   // 未來幾日的股票可能在 stats.js 換內容後才出現
   // backPending：關面板時叫了 history.back()、popstate 還沒回來；這段時間點別列不開，免得上一頁晚到把新開的面板關掉
   let listUrl = location.href, backPending = false;

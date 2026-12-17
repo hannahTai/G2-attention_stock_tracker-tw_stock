@@ -64,6 +64,28 @@ def roc_to_date(text: str) -> datetime.date:
     return datetime.date(int(y) + 1911, int(m), int(d))
 
 
+def next_trading_days(day: datetime.date, calendar: dict[datetime.date, bool], holidays: set[datetime.date], count: int,
+                      open_days: set[datetime.date] = frozenset()) -> list[datetime.date]:
+    """day 之後的 count 個交易日。交易日曆上有的日子照實際（calendar：日期 → 有沒有交易，含已知沒交易的颱風假）；
+    日曆上沒有的（還沒發生，或那天的市場成交還沒抓到）推算：週一～五、扣掉休市日（holidays），加上週末補行交易的（open_days）。
+    規則引擎推算出關日（analyze/engine.py 的 add_future_days）、統計頁的未來幾日（api/queries.py）、
+    預測的目標日（predict/task.py）都用這個，三個地方的「下一個交易日」才會一樣。
+
+    >>> d = datetime.date
+    >>> cal = {d(2026, 11, 23): True, d(2026, 11, 24): False}                  # 11/24 颱風沒交易（實際）
+    >>> next_trading_days(d(2026, 11, 20), cal, {d(2026, 11, 26)}, 3)            # 11/25 日曆上還沒有：推算；11/26 休市
+    [datetime.date(2026, 11, 23), datetime.date(2026, 11, 25), datetime.date(2026, 11, 27)]
+    >>> next_trading_days(d(2026, 11, 20), {}, set(), 2, open_days={d(2026, 11, 21)})   # 11/21 週六補行交易
+    [datetime.date(2026, 11, 21), datetime.date(2026, 11, 23)]
+    """
+    result, d = [], day
+    while len(result) < count:
+        d += datetime.timedelta(days=1)
+        if calendar[d] if d in calendar else ((d.weekday() < 5 or d in open_days) and d not in holidays):
+            result.append(d)
+    return result
+
+
 def holiday_is_trading(name: str) -> bool:
     """證交所開休市日期上的一列，那天有沒有交易：名稱是「…交易日」的（開始交易日、最後交易日、補行交易日）有，
     其他（國定假日、「市場無交易，僅辦理結算交割作業」）沒有。crawler 判斷交易日、analyze 推算未來的營業日都用這個。
@@ -72,6 +94,18 @@ def holiday_is_trading(name: str) -> bool:
     (True, False)
     """
     return name.strip().endswith("交易日")
+
+
+def holiday_sets(rows) -> tuple[set[datetime.date], set[datetime.date]]:
+    """證交所開休市日期的 (日期, 名稱) → (休市的, 有交易的)，給 next_trading_days 的 holidays、open_days。
+
+    >>> holiday_sets([(datetime.date(2026, 1, 1), "中華民國開國紀念日"), (datetime.date(2026, 2, 7), "補行交易日")])
+    ({datetime.date(2026, 1, 1)}, {datetime.date(2026, 2, 7)})
+    """
+    closed, open_days = set(), set()
+    for day, name in rows:
+        (open_days if holiday_is_trading(name) else closed).add(day)
+    return closed, open_days
 
 
 def to_roc(day: datetime.date, sep: str) -> str:

@@ -31,6 +31,9 @@ TAG_STOCK = "注意股"
 # 統計頁的歷史統計從這天起：8/10 新制施行起，只看新制
 STATS_START = rules.NEW_RULE_DATE
 
+# 統計頁「未來幾日」的預測：準確率看最近幾個交易日做的預測（最新一天的答案還不知道，多看一天）
+ACCURACY_DAYS = 30
+
 # 個股頁走勢圖最長看幾個交易日（注意股第二款「起迄兩個營業日漲跌」最長看 90 個營業日）
 PRICE_DAYS = 90
 
@@ -126,7 +129,8 @@ def get_stock(stock_id: str, date: str | None = fastapi.Query(None, description=
 
 @router.get("/stats", tags=[TAG_STOCK])
 def get_stats(date: str | None = fastapi.Query(None, description=DATE_HELP)) -> dict:
-    """統計頁：之後 5 個交易日（未來出關日程），和歷史統計（STATS_START 新制施行以來）：
+    """統計頁：之後 5 個交易日（未來出關日程）、這天收盤後的預測（明天誰會被列注意、聽牌的誰會觸發處置）和準確率，
+    和歷史統計（STATS_START 新制施行以來）：
     每一段聽牌（有沒有被處置、聽牌之後的股價和加權指數）、每週新增處置、概況、每次處置期間和出關後的股價、
     最常被處置的股票、各產業被處置幾次。
     都只算上市公司、只看這一天（含）以前；起日不早於規則引擎有完整 30 個營業日資料的那天（在那之前「差幾次」不準）。"""
@@ -136,6 +140,11 @@ def get_stats(date: str | None = fastapi.Query(None, description=DATE_HELP)) -> 
         return {
             "trade_date": day,
             "next_trading_days": queries.next_trading_days(conn, day),
+            # 預測：這天收盤後預測下一個交易日（機率 ≥ 門檻的），和近 ACCURACY_DAYS 個交易日預測的準確率
+            "predict_threshold": rules.PREDICT_THRESHOLD,
+            "predictions": queries.notice_predictions(conn, day, rules.PREDICT_THRESHOLD),
+            "prediction_accuracy": queries.prediction_accuracy(
+                conn, (queries.trading_days(conn, day, ACCURACY_DAYS + 1) or [day])[0], day, rules.PREDICT_THRESHOLD),
             "history_start": start,
             "new_punish": queries.new_punish(conn, start, day),
             "after_days": queries.AFTER_DAYS,

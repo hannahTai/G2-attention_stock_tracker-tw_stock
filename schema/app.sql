@@ -74,3 +74,32 @@ COMMENT ON COLUMN app_progress_date.path IS 'streak3／streak5／in10／in30';
 COMMENT ON COLUMN app_progress_date.counted_date IS '這一條計入的一天';
 COMMENT ON COLUMN app_progress_date.process_date IS '哪一天算的（台灣日期；重跑會更新）';
 COMMENT ON COLUMN app_progress_date.loaded_at IS '寫入時間（台灣時間）';
+
+-- ---------- 預測：明天會不會被列注意（predict/task.py 的 predict_notice 寫入；predict/backtest.py 回算過去）----------
+-- 每個交易日收盤後，用到那天為止的資料訓練、預測下一個交易日；一天一檔一列（全部上市公司）。重跑同一天只換掉那天的列
+CREATE TABLE IF NOT EXISTS app_notice_prediction (
+    trade_date     DATE         NOT NULL,
+    stock_id       VARCHAR(10)  NOT NULL,
+    target_date    DATE         NOT NULL,
+    p_notice       REAL         NOT NULL,
+    p_counted      REAL         NOT NULL,
+    p_clause1      REAL         NOT NULL,
+    ret6           REAL,
+    volume_ratio60 REAL,
+    notices10      SMALLINT     NOT NULL,
+    backfilled     BOOLEAN      NOT NULL,
+    created_at     TIMESTAMP(0) NOT NULL DEFAULT LOCALTIMESTAMP(0),
+    PRIMARY KEY (trade_date, stock_id)
+);
+COMMENT ON TABLE app_notice_prediction IS '預測下一個交易日會不會被列注意（機器學習，用過去的行情和被列紀錄估計；不是股價預測）';
+COMMENT ON COLUMN app_notice_prediction.trade_date IS '用哪一天（含）為止的資料預測';
+COMMENT ON COLUMN app_notice_prediction.stock_id IS '證券代號（只有上市公司）';
+COMMENT ON COLUMN app_notice_prediction.target_date IS '預測哪一天：trade_date 的下一個交易日（date_utils.next_trading_days）';
+COMMENT ON COLUMN app_notice_prediction.p_notice IS '那天被列注意（任何一款）的機率，0～1，已校正';
+COMMENT ON COLUMN app_notice_prediction.p_counted IS '那天被列第 1～8 款（計入處置）的機率，0～1；不會大於 p_notice';
+COMMENT ON COLUMN app_notice_prediction.p_clause1 IS '那天被列第 1 款的機率，0～1；不會大於 p_counted（只差連續 3 次第 1 款的聽牌股，要第 1 款才觸發處置）';
+COMMENT ON COLUMN app_notice_prediction.ret6 IS '近 6 個交易日漲幅（%）；網頁點開時顯示';
+COMMENT ON COLUMN app_notice_prediction.volume_ratio60 IS '當天成交量是前 60 個交易日平均的幾倍；網頁點開時顯示';
+COMMENT ON COLUMN app_notice_prediction.notices10 IS '近 10 個交易日（含當天）被列注意幾天；網頁點開時顯示';
+COMMENT ON COLUMN app_notice_prediction.backfilled IS 'true＝上線前用 walk-forward 回算的（只用那天以前的資料訓練）；false＝當天收盤後實際算的';
+COMMENT ON COLUMN app_notice_prediction.created_at IS '寫入時間（台灣時間）';

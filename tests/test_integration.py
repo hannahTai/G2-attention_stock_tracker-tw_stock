@@ -22,6 +22,7 @@ from api import queries
 from common import date_utils, repository, runner
 from common.config import DB_NAME, MAX_RETRIES
 from common.hash_utils import key_md5, url_md5
+from predict import task as predict_task
 from tests.test_transform_transformer import (
     PUNISH_API_FIELDS, PUNISH_ROW, ROW_ANDES, ROW_TENGHUI, envelope,
 )
@@ -283,6 +284,100 @@ def test_stats_queries_on_a_small_market(db):
         assert queries.punish_by_industry(conn, days[0], day) == [{"industry_code": "24", "punishments": 1, "stocks": 1,
                                                                    "companies": 2}]
 
+
+
+def prediction(day, stock, p_notice, target, p_counted=None, p_clause1=None):
+    """app_notice_prediction 的一列（測試用；backfilled 由 replace_predictions 填）。"""
+    p_counted = p_notice if p_counted is None else p_counted
+    return {"trade_date": day, "stock_id": stock, "target_date": target, "p_notice": p_notice, "p_counted": p_counted,
+            "p_clause1": p_counted if p_clause1 is None else p_clause1, "ret6": 30.0, "volume_ratio60": 4.0,
+            "notices10": 2}
+
+
+def test_predictions_replace_hit_states_and_accuracy(db):
+    """寫入：同一天重寫只留新的；回算的不蓋掉實際算的。答案 hit：被列＝true、那天整理好但沒被列＝false、
+    還沒整理好＝NULL、後來臨時休市＝NULL。聽牌的觸發處置：只差連續 3 次第 1 款的（1111）看第 1 款，其他路（3333）看第 1～8 款。
+    API：只列機率 ≥ 門檻的、聽牌的另列；準確率只算知道答案的。"""
+    d1, d2, d3, d4 = (datetime.date(2026, 12, n) for n in (14, 15, 16, 17))
+    with db.begin() as conn:
+        run = lambda sql, rows: conn.execute(sqlalchemy.text(sql), rows)   # noqa: E731
+        run("INSERT INTO stage_trading_day (trade_date, is_trading) VALUES (:d, :t)",
+            [{"d": d1, "t": True}, {"d": d2, "t": True}, {"d": d3, "t": False}])   # 12/16 後來颱風休市
+        run("INSERT INTO stage_notice_day (query_date, notice_count) VALUES (:d, 1)", [{"d": d} for d in (d1, d2, d3)])
+        run("INSERT INTO stage_notice_clause (trade_date, stock_id, clause) VALUES (:d, :s, :c)",
+            [{"d": d1, "s": "1111", "c": 1}, {"d": d2, "s": "1111", "c": 10}, {"d": d2, "s": "3333", "c": 2}])
+        run("INSERT INTO stage_company (company_id, short_name, full_name, industry_code, snapshot_date) "
+            "VALUES (:c, :n, :n, '24', '2026-12-01')", [{"c": "1111", "n": "甲"}, {"c": "2222", "n": "乙"}, {"c": "3333", "n": "丙"}])
+        run("INSERT INTO app_progress (trade_date, stock_id, count_start, streak3, streak5, in10, in30, streak3_left, "
+            "streak5_left, in10_left, in30_left, steps_left, has_full_history, process_date) "
+            "VALUES (:d, :s, :d, 2, 2, 2, 2, :a, :b, :c, 10, 1, TRUE, :d)",
+            [{"d": d1, "s": "1111", "a": 1, "b": 3, "c": 4},       # 只差連續 3 次第 1 款
+             {"d": d1, "s": "3333", "a": None, "b": 3, "c": 1}])  # 10 天內 6 次：第 1～8 款都算
+
+    first = pd.DataFrame([prediction(d1, "1111", 0.4, d2), prediction(d1, "2222", 0.3, d2)])
+    assert predict_task.replace_predictions(first, d1, backfilled=False) == 2
+    again = pd.DataFrame([prediction(d1, "1111", 0.8, d2, p_counted=0.6, p_clause1=0.3),
+                          prediction(d1, "2222", 0.7, d2, p_counted=0.1), prediction(d1, "3333", 0.4, d2, p_counted=0.35)])
+    assert predict_task.replace_predictions(again, d1, backfilled=False) == 3              # 重寫：換成新的
+    assert predict_task.replace_predictions(first, d1, backfilled=True) == 0              # 實際算過的不蓋
+    later = pd.DataFrame([prediction(d2, "1111", 0.9, d3), prediction(d3, "1111", 0.9, d4)])
+    for day, rows in later.groupby("trade_date"):
+        predict_task.replace_predictions(rows, day, backfilled=True)
+
+    with db.connect() as conn:
+        hits = dict(conn.execute(sqlalchemy.text(
+            "SELECT trade_date, hit FROM app_prediction_result WHERE stock_id = '1111'")).fetchall())
+        assert hits == {d1: True, d2: None, d3: None}   # 12/15 被列；12/16 休市；12/17 還沒有注意股
+        punish = {s: (p, h) for s, p, h in conn.execute(sqlalchemy.text(
+            "SELECT stock_id, ROUND(p_punish::numeric, 2), punish_hit FROM app_prediction_result WHERE trade_date = :d"), {"d": d1})}
+        assert {s: (float(p) if p is not None else None, h) for s, (p, h) in punish.items()} == {
+            "1111": (0.3, False),     # 只差第 1 款：看 p_clause1；12/15 只列第 10 款，沒觸發
+            "2222": (None, None),     # 不是聽牌
+            "3333": (0.35, True)}     # 第 1～8 款都算：看 p_counted；12/15 列第 2 款，觸發
+        assert conn.execute(sqlalchemy.text(
+            "SELECT hit FROM app_prediction_result WHERE trade_date = :d AND stock_id = '2222'"), {"d": d1}).scalar() is False
+
+        pred = queries.notice_predictions(conn, d1, 0.5)
+        assert pred["target_date"] == d2
+        assert [(r["stock_id"], r["stock_name"]) for r in pred["notice"]] == [("1111", "甲"), ("2222", "乙")]
+        assert pred["punish"] == []                                          # 1111 被列第 1～8 款的機率 60%，但要第 1 款（30%）
+        assert [r["stock_id"] for r in queries.notice_predictions(conn, d1, 0.3)["punish"]] == ["3333", "1111"]
+        assert queries.notice_predictions(conn, datetime.date(2026, 12, 1), 0.5) == {"target_date": None, "notice": [], "punish": []}
+        # 準確率：12/14 機率 ≥ 50% 的兩檔（1111 中、2222 沒中）；12/14 被列的 1111 隔天又被列（基準 1／1）
+        assert queries.prediction_accuracy(conn, d1, d4, 0.5) == {"days": 1, "flagged": 2, "hits": 1, "listed": 1, "listed_hits": 1}
+
+
+def test_target_day_follows_calendar_then_holidays(db):
+    """預測的目標日：交易日曆有的照實際（12/16 沒交易），之後推算（週末、休市日跳過；「…交易日」照算）。"""
+    with db.begin() as conn:
+        conn.execute(sqlalchemy.text("INSERT INTO stage_trading_day (trade_date, is_trading) VALUES (:d, :t)"),
+                     [{"d": datetime.date(2026, 12, 15), "t": True}, {"d": datetime.date(2026, 12, 16), "t": False},
+                      {"d": datetime.date(2026, 12, 17), "t": True}])
+        conn.execute(sqlalchemy.text("INSERT INTO stage_holiday (holiday_date, holiday_name) VALUES (:d, :n)"),
+                     [{"d": datetime.date(2026, 12, 18), "n": "測試休市"}])
+    assert predict_task.target_day(datetime.date(2026, 12, 15)) == datetime.date(2026, 12, 17)
+    assert predict_task.target_day(datetime.date(2026, 12, 17)) == datetime.date(2026, 12, 21)   # 12/18 休市、週末
+    with db.begin() as conn:   # 最後一個交易日之後，日曆已經知道 12/21 颱風沒交易：不能當成推算的交易日
+        conn.execute(sqlalchemy.text("INSERT INTO stage_trading_day (trade_date, is_trading) VALUES ('2026-12-21', FALSE)"))
+    assert predict_task.target_day(datetime.date(2026, 12, 17)) == datetime.date(2026, 12, 22)
+    with db.connect() as conn:   # 統計頁的之後幾個交易日也一樣跳過 12/21
+        assert queries.next_trading_days(conn, datetime.date(2026, 12, 17), count=2) == [
+            datetime.date(2026, 12, 22), datetime.date(2026, 12, 23)]
+    with db.begin() as conn:   # 週六補行交易（名稱是「…交易日」）：預測、統計頁都算那天
+        conn.execute(sqlalchemy.text("INSERT INTO stage_holiday (holiday_date, holiday_name) VALUES ('2026-12-26', '補行交易日')"))
+    assert predict_task.target_day(datetime.date(2026, 12, 25)) == datetime.date(2026, 12, 26)
+    with db.connect() as conn:
+        assert queries.next_trading_days(conn, datetime.date(2026, 12, 24), count=3) == [
+            datetime.date(2026, 12, 25), datetime.date(2026, 12, 26), datetime.date(2026, 12, 28)]
+    with db.begin() as conn:   # 日曆中間缺幾天（市場成交還沒抓到）、後面已經有 2027/01/02 週六：缺的照推算，不當成沒交易
+        conn.execute(sqlalchemy.text("INSERT INTO stage_trading_day (trade_date, is_trading) VALUES ('2027-01-02', FALSE)"))
+    assert predict_task.target_day(datetime.date(2026, 12, 17)) == datetime.date(2026, 12, 22)
+
+
+def test_predict_skips_a_day_it_cannot_predict(db):
+    """那天沒有資料（例如只缺收盤行情）就跳過、不算失敗：股價線照樣是綠的，統計頁寫「這天沒有預測」。"""
+    assert "跳過" in predict_task.predict_notice("20261217")
+    assert count(db, "app_notice_prediction") == 0
 
 
 def test_punish_returns_with_taiex_and_next_punishment(db):

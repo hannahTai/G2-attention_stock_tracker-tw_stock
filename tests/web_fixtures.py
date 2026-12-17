@@ -102,7 +102,19 @@ def stats_response() -> dict:
         ],
         "industries": [{"industry_code": "28", "punishments": 6, "stocks": 4, "companies": 104},
                        {"industry_code": "24", "punishments": 3, "stocks": 2, "companies": 96}],
+        # 預測：11/23 甲公司可能被列注意（72%，聽牌，觸發處置 64%）、乙公司 55%；近 29 天機率 ≥ 50% 的 190 檔中 108 檔
+        "predict_threshold": 0.5,
+        "predictions": {"target_date": NEXT_TRADING_DAYS[0],
+                        "notice": [prediction_row("1111", "甲公司", 0.72, 0.64), prediction_row("2222", "乙公司", 0.55, None)],
+                        "punish": [prediction_row("1111", "甲公司", 0.72, 0.64)]},
+        "prediction_accuracy": {"days": 29, "flagged": 190, "hits": 108, "listed": 600, "listed_hits": 241},
     }
+
+
+def prediction_row(stock_id: str, name: str, p_notice: float, p_punish: float | None, hit: bool | None = None) -> dict:
+    """API /stats 的 predictions 一列（p_punish：聽牌的才有）。"""
+    return {"stock_id": stock_id, "stock_name": name, "p_notice": p_notice, "p_punish": p_punish,
+            "ret6": 32.3, "volume_ratio60": 5.31, "notices10": 6, "hit": hit, "punish_hit": hit}
 
 
 def card_of(stock_id: str) -> dict | None:

@@ -77,14 +77,14 @@ def read_stage(end: datetime.date) -> tuple[list[datetime.date], pd.DataFrame, p
         "SELECT announce_date, stock_id, period_start, period_end FROM stage_punish WHERE announce_date <= :end",
         end, ["announce_date", "period_start", "period_end"])
 
-    # 4. end 之後的休市日（推算「若再列注意」的處置日期）；「開始交易日」「最後交易日」有交易，不算休市
-    #    （date_utils.holiday_is_trading，和 crawler 判斷交易日同一個規則）
+    # 4. end 之後的休市日（推算「若再列注意」的處置日期）；「開始交易日」「最後交易日」「補行交易日」有交易，不算休市
+    #    （date_utils.holiday_is_trading，和 crawler 判斷交易日同一個規則）；週末補行交易的也要算進推算的營業日
     holidays = query(
         "SELECT holiday_date, holiday_name FROM stage_holiday WHERE holiday_date > :end",
         end, ["holiday_date"])
-    closed = {row.holiday_date for row in holidays.itertuples() if not date_utils.holiday_is_trading(row.holiday_name)}
+    closed, open_days = date_utils.holiday_sets(zip(holidays["holiday_date"], holidays["holiday_name"], strict=True))
 
-    return trading_days, clauses, punishes, closed
+    return trading_days, clauses, punishes, closed, open_days
 
 
 def replace_app(progress: pd.DataFrame, dates: pd.DataFrame, day: datetime.date) -> None:
@@ -108,10 +108,10 @@ def analyze_progress(date_yyyymmdd: str) -> str:
     missing = missing_inputs(day)                                                                 # 1. 需要的 stage 都在嗎
     if missing:
         raise RuntimeError(f"缺少必要的資料，不算：{', '.join(missing[:5])}{' …' if len(missing) > 5 else ''}")
-    trading_days, clauses, punishes, holidays = read_stage(day)                                   # 2. 讀 stage
+    trading_days, clauses, punishes, holidays, open_days = read_stage(day)                                   # 2. 讀 stage
     stocks = query("SELECT stock_id FROM tw_stock.stage_watched_stock WHERE day = :end", day, [])["stock_id"].tolist()   # 要算哪些
     data_start = query("SELECT MIN(query_date) AS d FROM tw_stock.stage_notice_day WHERE query_date <= :end", day, ["d"])["d"].iloc[0]
     progress, dates = engine.compute_progress(trading_days, clauses, punishes, day, stocks, holidays,  # 3. 算
-                                              data_start=data_start)
+                                              data_start=data_start, open_days=open_days)
     replace_app(progress, dates, day)                                                              # 4. 寫 app
     return f"app {date_yyyymmdd}：{len(progress)} 檔"

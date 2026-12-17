@@ -4,7 +4,7 @@ import json
 import re
 
 from dashboard import render
-from tests.web_fixtures import CARDS, DAY, NEXT, card_of, make_card, stats_response, stock_detail
+from tests.web_fixtures import CARDS, DAY, NEXT, card_of, make_card, prediction_row, stats_response, stock_detail
 
 
 def overview(tab: str = "all", only: str = "", requested: datetime.date | None = None, cards=None) -> str:
@@ -474,10 +474,47 @@ def test_stats_page_links_go_to_the_right_places():
 def test_release_rows_open_to_list_the_stocks():
     """未來出關日程：有出關的那天點開列出是哪幾檔（連到個股頁）；0 檔的不能點開。丙公司 11/23 出關。"""
     page = stats_page(part="future")
-    page = page.split('id="release-title"')[1]
+    page = page.split('id="release-title"')[1].split("</section>")[0]
     opened = page.split('<details class="rel">')[1].split("</details>")[0]
     assert "11/23" in opened and 'href="?stock=3333&amp;date=20261120&amp;from=stats">丙公司' in opened
     assert page.count('<details class="rel">') == 1   # 其他天 0 檔
+
+
+def test_prediction_block_lists_stocks_above_threshold_with_facts():
+    """未來幾日下排兩塊：明天可能被列注意（機率 ≥ 50%）、明天可能觸發處置（聽牌的），在明天交易限制、出關日程後面；
+    名稱是膠囊、點了拉出個股頁，點開看數字；被列注意底下一句準確率，和「被列的隔天再被列」比；說明是機器學習估計、不是股價預測。"""
+    page = stats_page(part="future")
+    ids = ["tomorrow-title", "release-title", "predict-title", "predict-punish-title"]
+    assert [page.index(f'id="{i}"') for i in ids] == sorted(page.index(f'id="{i}"') for i in ids)
+    block = page.split('id="predict-title"')[1].split("</section>")[0]
+    notice = block
+    punish = page.split('id="predict-punish-title"')[1].split("</section>")[0]
+    assert "11/23</span> 週一・機率 ≥ 50% 的" in block and "11/23</span> 週一・機率 ≥ 50% 的" in punish
+    assert re.findall(r'<b class="mono">(\d+%)</b>', punish) == ["64%"]          # 聽牌的：觸發處置（第 1～8 款）的機率
+    assert re.findall(r'<b class="mono">(\d+%)</b>', notice) == ["72%", "55%"]
+    assert ('<li>近 6 個交易日 <span class="chg up mono">▲32.3%</span></li><li>成交量是前 60 日平均的 5.3 倍</li>'
+            "<li>近 10 個交易日被列注意 6 天</li>") in notice                    # 漲跌和卡片牆同一個樣子（漲紅▲）
+    assert '<a class="pred-name" href="?stock=2222&amp;date=20261120&amp;from=stats">乙公司' in notice
+    assert "rel-stocks" not in notice                                                  # 名稱就是連結，不另外放膠囊
+    assert "pred-result" not in block                                                  # 還不知道答案
+    assert "近 29 個交易日，機率 ≥ 50% 的 190 檔裡，約 6 成真的被列；被列注意的股票隔天再被列，約 4 成。" in block
+    assert "機器學習" in block and "不是股價預測" in block
+
+
+def test_prediction_block_past_day_marks_results_and_empty_states():
+    """過去的日子標出中了沒；沒有到門檻的寫「沒有」；那天沒有預測寫「這天沒有預測」，沒有準確率就不寫那句。"""
+    stats = stats_response()
+    stats["predictions"] = {**stats["predictions"], "punish": [],
+                            "notice": [prediction_row("1111", "甲公司", 0.72, 0.64, hit=True),
+                                       prediction_row("2222", "乙公司", 0.55, None, hit=False)]}
+    page = stats_page(stats=stats, part="future")
+    block = page.split('id="predict-title"')[1].split("</section>")[0]
+    assert '<span class="pred-result hit">中</span>' in block and '<span class="pred-result miss">沒中</span>' in block
+    assert "聽牌的股票，明天觸發處置的機率都不到 50%" in page.split('id="predict-punish-title"')[1].split("</section>")[0]
+    none = {**stats_response(), "predictions": {"target_date": None, "notice": [], "punish": []},
+            "prediction_accuracy": {"days": 0, "flagged": 0, "hits": 0, "listed": 0, "listed_hits": 0}}
+    block = stats_page(stats=none, part="future").split('id="predict-title"')[1].split("</section>")[0]
+    assert "這天沒有預測" in block and "成真的被列" not in block
 
 
 def test_stats_insights_state_numbers_only():

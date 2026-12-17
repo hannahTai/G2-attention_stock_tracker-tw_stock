@@ -5,8 +5,8 @@
 -- 先 DROP 再 CREATE：重跑會用最新的定義蓋掉舊的，不影響資料
 -- （PostgreSQL 的 CREATE OR REPLACE VIEW 不能拿掉欄位、改欄位順序或型別，所以整個重建）
 
-DROP VIEW IF EXISTS app_card, app_trading_day, app_stock_price, app_holiday, app_company, app_notice_history, app_punish_history,
-    app_announcement, app_stock_news, stage_watched_stock;
+DROP VIEW IF EXISTS app_card, app_trading_day, app_calendar, app_stock_price, app_holiday, app_company, app_notice_history, app_punish_history,
+    app_announcement, app_stock_news, app_prediction_result, stage_watched_stock;
 
 
 -- ---------- 卡片牆、個股頁最上面 ----------
@@ -124,6 +124,43 @@ SELECT trade_date, taiex_index   -- taiex_index：加權指數收盤（統計頁
 FROM stage_trading_day
 WHERE is_trading;
 
+-- 交易日曆已知的每一天（含沒交易的，例如颱風）：統計頁推算之後的交易日時，日曆上有的照實際、沒有的才推算
+-- （和預測的目標日 predict/task.py 的 target_day 同一套）
+CREATE VIEW app_calendar AS
+SELECT trade_date, is_trading
+FROM stage_trading_day;
+
+
+-- ---------- 預測和答案（統計頁「未來幾日」的預測、準確率）----------
+-- app_notice_prediction 每一列，加上 target_date 那天的答案：
+-- hit：true＝真的被列注意；false＝那天的注意股已經整理好（stage_notice_day 有那天）、沒被列；NULL＝還不知道
+-- counted_hit：同上，只看第 1～8 款
+-- target_date 後來是臨時休市（stage_trading_day 說沒交易）：沒有答案，兩個都是 NULL（不算進準確率）
+CREATE VIEW app_prediction_result AS
+SELECT
+    p.*,
+    CASE WHEN closed.trade_date IS NOT NULL OR d.query_date IS NULL THEN NULL
+         ELSE EXISTS (SELECT 1 FROM stage_notice_clause c WHERE c.trade_date = p.target_date AND c.stock_id = p.stock_id)
+    END AS hit,
+    CASE WHEN closed.trade_date IS NOT NULL OR d.query_date IS NULL THEN NULL
+         ELSE EXISTS (SELECT 1 FROM stage_notice_clause c WHERE c.trade_date = p.target_date AND c.stock_id = p.stock_id
+                      AND c.clause BETWEEN 1 AND 8)
+    END AS counted_hit,
+    -- 聽牌（差 1 次就處置）的明天觸發處置的機率和答案：只差「連續 3 次第 1 款」的要第 1 款才算，其他路第 1～8 款都算；
+    -- 不是聽牌的是 NULL
+    CASE WHEN pr.steps_left IS DISTINCT FROM 1 THEN NULL
+         WHEN LEAST(pr.streak5_left, pr.in10_left, pr.in30_left) = 1 THEN p.p_counted
+         ELSE p.p_clause1
+    END AS p_punish,
+    CASE WHEN pr.steps_left IS DISTINCT FROM 1 OR closed.trade_date IS NOT NULL OR d.query_date IS NULL THEN NULL
+         ELSE EXISTS (SELECT 1 FROM stage_notice_clause c WHERE c.trade_date = p.target_date AND c.stock_id = p.stock_id
+                      AND c.clause BETWEEN 1 AND CASE WHEN LEAST(pr.streak5_left, pr.in10_left, pr.in30_left) = 1 THEN 8 ELSE 1 END)
+    END AS punish_hit
+FROM app_notice_prediction p
+LEFT JOIN app_progress pr ON pr.trade_date = p.trade_date AND pr.stock_id = p.stock_id
+LEFT JOIN stage_notice_day d ON d.query_date = p.target_date
+LEFT JOIN stage_trading_day closed ON closed.trade_date = p.target_date AND NOT closed.is_trading;
+
 
 -- ---------- 每日收盤（個股頁的股價走勢、統計頁聽牌之後、處置前後的股價）----------
 CREATE VIEW app_stock_price AS
@@ -132,13 +169,13 @@ FROM stage_stock_price;
 
 
 -- ---------- 休市日 ----------
--- 統計頁推算之後的交易日（未來幾天出關）：還沒發生的日子＝週一～五、扣掉這裡的休市日，和規則引擎一樣（analyze/engine.py 的 add_future_days）
--- stage_holiday 也列了有交易的日子（「開始交易日」「最後交易日」「補行交易日」，名稱是「…交易日」），不算休市
+-- 統計頁推算之後的交易日（未來幾天出關）：還沒發生的日子＝週一～五、扣掉休市日（is_trading＝false），
+-- 加上週末補行交易的（is_trading＝true），和規則引擎、預測一樣（common/date_utils.py 的 next_trading_days）
+-- stage_holiday 也列了有交易的日子（「開始交易日」「最後交易日」「補行交易日」，名稱是「…交易日」）：is_trading＝true
 -- （和 common/date_utils.py 的 holiday_is_trading 同一個規則；「市場無交易，僅辦理結算交割作業。」結尾不是「交易日」，算休市）
 CREATE VIEW app_holiday AS
-SELECT holiday_date
-FROM stage_holiday
-WHERE btrim(holiday_name) NOT LIKE '%交易日';
+SELECT holiday_date, btrim(holiday_name) LIKE '%交易日' AS is_trading
+FROM stage_holiday;
 
 
 -- ---------- 上市公司 ----------

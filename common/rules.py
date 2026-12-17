@@ -12,6 +12,9 @@ COUNTED_CLAUSES = {1, 2, 3, 4, 5, 6, 7, 8}   # 第 1～8 款計入（連 3 日�
 # AI 寫摘要也是這批（schema/view.sql 的 stage_watched_stock 用 LAG(trade_date, 29)，改這裡要一起改，tests/test_schema.py 會檢查）
 WATCH_WINDOW_DAYS = 30
 
+# 預測（predict/）：明天被列注意的機率到多少才列在統計頁「未來幾日」、算進準確率（已校正：50%＝被列的可能比不被列高）
+PREDICT_THRESHOLD = 0.5
+
 # 處置期間（幾個營業日）、撮合間隔（分鐘），見 docs/rules.md「處置期間與措施」
 NEW_RULE_DATE = datetime.date(2026, 8, 10)    # 這天起新制（期間縮短、撮合改 2 分鐘）
 PUNISH_DAYS = {"new": 5, "old": 10}           # 一般
