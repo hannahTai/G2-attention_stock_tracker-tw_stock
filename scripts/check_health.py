@@ -11,7 +11,7 @@
    （當天還沒過完，清單還會變），所以太久沒有＝新聞線沒在跑（Airflow 停了、新聞線一直失敗、FinMind 的 token 過期）。
    不看新聞線有沒有任務失敗：新聞網站常擋，幾乎每輪都有幾則失敗，看那個會天天誤報
 3. 網站：資料 API 的 /health 回 ok（資料庫連得上）、網頁打得開
-4. 備份：最新一份在 3.5 天內（週一～五 23:30 備份，週末不備份，週一晚上看到的是週五的）
+4. 備份：最新一份在 1.5 天內（每天 23:30 備份；23:00 檢查時看到的是前一天晚上的，少備份一天就超過）
 只讀資料庫、備份資料夾、打網址，不改任何東西。
 """
 import argparse
@@ -31,7 +31,7 @@ from crawler import client as crawler_client
 WEB_URL = os.environ.get("WEB_URL", "http://127.0.0.1:8502")
 
 STOCK_LINE_DONE_BY = datetime.time(22, 50)   # 股價線平常 22:00 多一點跑完（處置股最晚重試到 22:0x），還沒有結果＝今天沒成功
-BACKUP_MAX_AGE = datetime.timedelta(days=3, hours=12)
+BACKUP_MAX_AGE = datetime.timedelta(days=1, hours=12)
 NEWS_LINE_MAX_GAP = datetime.timedelta(hours=4)     # 新聞線每 3 小時一輪（08～23 點），多留一小時
 
 
@@ -56,7 +56,7 @@ def is_trading_day(day: datetime.date) -> bool:
 def stock_line_problem(now: datetime.datetime, trading: bool, done=None) -> str | None:
     """今天是交易日、過了 STOCK_LINE_DONE_BY，規則引擎卻沒有今天的結果：股價線今天沒成功（看 Airflow 的 tw_stock_stock_line）。"""
     done = done or has_results
-    if not trading or now.time() < STOCK_LINE_DONE_BY:   # 股價線排週一～六，週六的補行交易日也要有
+    if not trading or now.time() < STOCK_LINE_DONE_BY:   # 股價線每天都排，週六的補行交易日也要有
         return None
     if done(now.date()):
         return None

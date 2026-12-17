@@ -66,7 +66,7 @@ def test_stock_line_branches_on_trading_day(dags):
     assert check.inherits_from_skipmixin                                                    # 清掉重跑時跳過的照樣跳過
     assert [o.uri for o in dag.get_task("analyze").outlets] == ["tw_stock://stage/notice"]
     assert "dag_run.logical_date or dag_run.run_after" in dag.get_task("analyze").command   # 同一輪每一步同一天
-    assert '"0 18 * * 1-6"' in (DAG_FOLDER / "tw_stock_stock_line.py").read_text(encoding="utf-8")   # 週六的補行交易日也抓
+    assert '"0 18 * * *"' in (DAG_FOLDER / "tw_stock_stock_line.py").read_text(encoding="utf-8")   # 每天都排，休市由 check_trading_day 判斷
 
 
 def test_news_line_two_parallel_branches_meet_at_card(dags):

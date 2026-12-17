@@ -24,7 +24,7 @@ app VIEW（把 app_*、ai_* 合起來）→ API → 網頁
 | | 股價線 | 新聞線 |
 |---|---|---|
 | Airflow DAG | `tw_stock_stock_line` | `tw_stock_news_line` |
-| 排程 | 週一～六 18:00（週六只有補行交易日有資料；證交所還沒公布就每小時重試，到 22:00） | 每天 08:00、11:00、14:00、17:00、20:00、23:00，加上股價線跑完那一次 |
+| 排程 | 每天 18:00（休市日由 check_trading_day 判斷、直接結束；證交所還沒公布就每小時重試，到 22:00） | 每天 08:00、11:00、14:00、17:00、20:00、23:00，加上股價線跑完那一次 |
 | crawler | 證交所（日曆 → 收盤行情 → 處置股 → 注意股，依序） | 觀測站、FinMind、新聞網頁（兩條平行） |
 | transform | 注意股、處置股、注意累計名單、收盤行情、市場成交、開休市日期、公司清單 | 重大訊息（清單、全文）、新聞（清單、網頁） |
 | 最後一步 | analyze（還差幾次） | ai（公告分類、新聞摘要、新聞 RAG、同一件事、卡片 AI 摘要） |
@@ -43,7 +43,7 @@ Airflow（`dags/`，畫面在 http://localhost:8081）只管排程和順序：�
 
 每一步處理這一輪排定的那天（台灣時間；Airflow 啟動時補跑錯過的那一輪、重試，都還是排定的那天）；被股價線觸發、手動觸發的沒有排定時間，處理這一輪建立的那天。同一輪的每一步都是同一天，跑過午夜也一樣。每一步開始時都比對 `schema/*.sql` 和資料庫上次建表時的雜湊值（記在資料庫 `tw_stock` schema 的 COMMENT，還原舊備份也看得出來），不一樣就失敗、不寫：先跑 `wsl docker compose run --rm setup`（建表、更新 VIEW）再重跑。
 
-**股價線**（`tw_stock_stock_line`，週一～六 18:00，一輪不到一分鐘）：
+**股價線**（`tw_stock_stock_line`，每天 18:00，一輪不到一分鐘）：
 
 1. **crawler**：證交所分步驟依序（後面要靠前面判斷那天是不是交易日）：`crawl_twse_calendar` 開休市日期、市場成交 → `crawl_twse_stock_price` 收盤行情 → `check_trading_day` 分岔：休市（假日、週末、平常的週六）走 `skip_no_trading`，後面全部跳過（只抓了開休市日期、收盤行情那兩下；不抓處置股、注意股，不重試、不觸發新聞線）；平日卻沒有收盤行情的，例如颱風假還沒確認，照常往下→ `crawl_twse_punish` 處置股 → `crawl_twse_notice` 注意股、注意累計名單、上市公司清單。某一份抓失敗就記下來，繼續抓下一份，下一步照樣做。收盤行情 14:30 就有了；處置股、注意股 17:30～17:45 才公布，萬一還沒公布，處置股那一步失敗：每小時重試一次、最多 4 次（到 22:00 多一點）。注意股（含注意累計名單）通常一起公布，偶爾名單晚一點：也是每小時重試、最多 4 次（注意累計名單只有最新一份，錯過就補不回來）。開休市日期是證交所一時連不上才會失敗：15 分鐘後重試、最多 2 次；收盤行情 14:30 就公布了，18:00 抓不到是證交所出狀況：30 分鐘後重試、最多 4 次（到 20:00 左右）。平常 22:00 多一點就跑完；處置股、注意股都很晚才好的少見情況會跑過 23:00，那天的檢查會報，隔天看得到結果。最後的 `end` 接在 `analyze`（休市是 `skip_no_trading`）後面：算不出還差幾次（例如注意股、處置股沒抓到）這一輪就算失敗；只缺不影響還差幾次的（收盤行情、注意累計名單），這一輪是綠的、那一步是紅的，要看 Airflow 上的格子。
 2. **transform**（`transform_twse`）：每份 raw 整理成 stage。crawler 有失敗照樣跑（raw 沒抓到就跳過）；程式出錯（例如官方改了欄位）就不跑 analyze。
@@ -194,14 +194,14 @@ gzip -dc data/backup/tw_stock_20261114_233000.sql.gz | wsl docker exec -i postgr
 
 | DAG | 時間 | 做什麼 |
 |---|---|---|
-| `tw_stock_stock_line` | 週一～六 18:00（證交所還沒公布就每小時重試，到 22:00） | 股價線 |
+| `tw_stock_stock_line` | 每天 18:00（證交所還沒公布就每小時重試，到 22:00） | 股價線 |
 | `tw_stock_news_line` | 每天 08:00、11:00、14:00、17:00、20:00、23:00，加上股價線跑完那一次 | 新聞線 |
-| `tw_stock_backup` | 週一～五 23:30 | `scripts/backup_db.py` |
+| `tw_stock_backup` | 每天 23:30 | `scripts/backup_db.py` |
 | `tw_stock_health_check` | 每天 23:00 | `scripts/check_health.py` |
 | `tw_stock_backfill` | 手動 | 回補一段期間 |
 
 - 時間都是台灣時間；Airflow 跑在 docker compose 裡（`airflow-apiserver`、`airflow-scheduler`、`airflow-dag-processor`），電腦關機或 WSL 停掉時不會跑；Airflow 再啟動時只補最近錯過的那一輪（`catchup=False`），更早錯過的不補，要補就跑 `tw_stock_backfill`（每天的檢查會報上一個交易日沒有結果）。被股價線觸發的那次新聞線處理今天：手動重跑過去某天的股價線，不會順便補那天的新聞，要補用 `tw_stock_backfill`。
 - 每一步的 log 在 Airflow 畫面上（檔案在 `data/airflow/logs/`）；永久的紀錄是 `tw_stock.job_run`。
-- 每天的檢查（`scripts/check_health.py`）看：今天是交易日（週六的補行交易日也算）、過了 22:50，規則引擎就要有今天的結果（`app_progress`），上一個交易日也要有；新聞線最近 4 小時內有成功抓到新聞清單（每一輪都會重抓當天的清單，太久沒有＝新聞線沒在跑：Airflow 停了、一直失敗、FinMind 的 token 過期；不看新聞網頁有沒有失敗，新聞網站常擋，會天天誤報）；資料 API 的 `/health`、網頁打得開；最新的備份在 3.5 天內。有問題結束代碼 1：`tw_stock_health_check` 那個 task 變紅。
+- 每天的檢查（`scripts/check_health.py`）看：今天是交易日（週六的補行交易日也算）、過了 22:50，規則引擎就要有今天的結果（`app_progress`），上一個交易日也要有；新聞線最近 4 小時內有成功抓到新聞清單（每一輪都會重抓當天的清單，太久沒有＝新聞線沒在跑：Airflow 停了、一直失敗、FinMind 的 token 過期；不看新聞網頁有沒有失敗，新聞網站常擋，會天天誤報）；資料 API 的 `/health`、網頁打得開；最新的備份在 1.5 天內。有問題結束代碼 1：`tw_stock_health_check` 那個 task 變紅。
 - 手動跑一次：DAG 右上角的 Trigger。登入帳號 `admin`，密碼在 `data/airflow/auth/passwords.json`（第一次啟動時產生）。
 - 以前的 Windows 工作排程器（`G2-attention_stock_tracker-daily`、`-news`、`-backup`、`-check`）要停用或刪掉，不然會和 Airflow 重複跑：`Unregister-ScheduledTask -TaskName G2-attention_stock_tracker-daily -Confirm:$false`（四個都做）。

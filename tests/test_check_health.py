@@ -59,8 +59,8 @@ def test_news_line_must_have_fetched_news_lists_recently():
 
 def test_backup_must_be_recent(tmp_path):
     assert "找不到備份" in check_health.backup_problem(NIGHT, tmp_path)
-    touch(tmp_path / "tw_stock_20261120_233000.sql.gz", datetime.datetime(2026, 11, 20, 23, 30))   # 週五的
-    assert check_health.backup_problem(datetime.datetime(2026, 11, 23, 22, 30), tmp_path) is None   # 週一晚上：還可以
+    touch(tmp_path / "tw_stock_20261122_233000.sql.gz", datetime.datetime(2026, 11, 22, 23, 30))   # 週日的（週末也備份）
+    assert check_health.backup_problem(datetime.datetime(2026, 11, 23, 22, 30), tmp_path) is None   # 週一晚上：前一天的，還可以
     assert "太久沒備份" in check_health.backup_problem(NIGHT, tmp_path)                             # 週二晚上：週一沒備份
 
 
