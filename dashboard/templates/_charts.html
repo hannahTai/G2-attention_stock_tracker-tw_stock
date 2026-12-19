@@ -9,7 +9,9 @@
    顯示那天的直線、線上的點和說明卡片（.tip）；點別的地方就收起來。tabindex="-1"：點得到，但不是 Tab 停點
    （一張圖上百天，逐日都是 Tab 停點的話鍵盤要按上百次）。.pt 放在最後面畫，卡片才會蓋在線和其他點上面。
    .tip-card 的 left／right：卡片在直線的哪一邊（手機上放大卡片時，從靠直線的那一角放大）。
-   k-顏色（k-seal…）：說明卡片的那一行。 #}
+   k-顏色（k-seal…）：說明卡片的那一行。
+   直條圖下的「看數字」（<details class="chart-data">）：每一週的數字列成表，預設收起來；
+   SVG 是 role="img"，讀螢幕軟體只唸整張圖的說明，數字靠這張表。走勢圖不放（每天的數字點一下就看得到）。 #}
 
 {% macro axes(c) -%}
 {% for t in c.y_ticks %}<line class="grid" x1="{{ c.left }}" x2="{{ c.right }}" y1="{{ t.y }}" y2="{{ t.y }}"/><text class="tick" x="{{ c.left - 6 }}" y="{{ t.y + 4 }}" text-anchor="end">{{ t.label }}</text>{% endfor %}
@@ -32,16 +34,23 @@
 {% if c.average %}{% set a = c.average %}<line class="avg" x1="{{ a.x1 }}" x2="{{ a.x2 }}" y1="{{ a.y }}" y2="{{ a.y }}"/><text class="avg-label" x="{{ c.right + 8 }}" y="{{ a.y + 4 }}">{{ a.text }}</text>{% endif %}
 {% for b in c.bars %}<g class="pt" tabindex="-1" aria-label="{{ b.label }}"><rect class="hit" x="{{ b.slot_x }}" y="{{ c.top }}" width="{{ b.slot_width }}" height="{{ c.bottom - c.top }}"/><g class="tip"><rect class="col-on" x="{{ b.x }}" y="{{ b.y }}" width="{{ b.width }}" height="{{ b.height }}" rx="2"/>{{ tip_card(b.tip) }}</g></g>{% endfor %}
 </svg></div>
+<details class="chart-data"><summary>看數字</summary>
+<table><thead><tr><th scope="col">週</th><th scope="col" class="num">新增處置</th></tr></thead><tbody>
+{% for b in c.bars|reverse %}<tr{% if b.partial %} class="partial"{% endif %}><th scope="row">{{ b.when }}{% if b.partial %}（未滿一週，不計入平均）{% endif %}</th><td class="num">{{ b.count }}</td></tr>{% endfor %}
+</tbody>{% if c.average %}<tfoot><tr><th scope="row">平均（完整的週）</th><td class="num">{{ '%.1f'|format(c.average.value) }}</td></tr></tfoot>{% endif %}</table>
+</details>
 {%- endmacro %}
 
-{# 走勢：處置期間的淡紅底 → 格線 → 收盤線（沒成交的日子斷開）→ 被列注意的藍點 → 右邊的價錢 → 點一下看那天。
+{# 走勢：處置期間的淡紅底、停止買賣的灰底 → 格線 → 收盤線（沒成交的日子斷開）→ 被列注意的藍點 → 右邊的價錢 → 點一下看那天。
    30 日高、30 日低、收盤各一條橫向虛線（高低同一種、收盤點線，畫在收盤線下面），右邊寫「30日高 xxx」 #}
 {% macro price(c, label) -%}
 <div class="chart-wrap"><svg class="chart price" viewBox="0 0 {{ c.width }} {{ c.height }}" role="img" aria-label="{{ label }}">
 {% for b in c.bands %}<rect class="band" x="{{ b.x }}" y="{{ c.top }}" width="{{ b.width }}" height="{{ c.bottom - c.top }}"/>{% endfor %}
+{% for b in c.halt_bands %}<rect class="band halt" x="{{ b.x }}" y="{{ c.top }}" width="{{ b.width }}" height="{{ c.bottom - c.top }}"/>{% endfor %}
 {{ axes(c) }}
 {% for l in c.levels %}<line class="level level-{{ l.kind }}" x1="{{ c.left }}" x2="{{ c.right }}" y1="{{ l.y }}" y2="{{ l.y }}"/>{% endfor %}
 {% for s in c.segments %}<polyline class="ln ln-price" points="{{ s }}"/>{% endfor %}
+{% for p in c.lone %}<circle class="lone" cx="{{ p.x }}" cy="{{ p.y }}" r="3"/>{% endfor %}
 {% for d in c.dots %}<circle class="dot-accent" cx="{{ d.x }}" cy="{{ d.y }}" r="5"/>{% endfor %}
 {% for l in c.levels %}<text class="level-label level-{{ l.kind }}" x="{{ c.right + 8 }}" y="{{ l.label_y }}">{{ l.text }}</text>{% endfor %}
 {% for h in c.hits %}<g class="pt" tabindex="-1" aria-label="{{ h.label }}"><rect class="hit" x="{{ h.x }}" y="{{ c.top }}" width="{{ h.width }}" height="{{ c.bottom - c.top }}"/><g class="tip"><line class="guide" x1="{{ h.center }}" x2="{{ h.center }}" y1="{{ c.top }}" y2="{{ c.bottom }}"/>{% for p in h.points %}<circle class="dot-{{ p.kind }}" cx="{{ h.center }}" cy="{{ p.y }}" r="5"/>{% endfor %}{{ tip_card(h.tip) }}</g></g>{% endfor %}

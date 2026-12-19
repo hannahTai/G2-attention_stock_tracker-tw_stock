@@ -3,6 +3,7 @@
 {% block content %}
 <div class="empty">
   <p>{{ message }}</p>
-  {% if not embed %}<p><a href="?view=wall{% if back_date %}&amp;date={{ back_date }}{% endif %}">回卡片牆</a></p>{% endif %}
+  {% if retry_query %}<p><a href="?{{ retry_query }}">看 {{ md(retry_day) }} 的資料</a></p>{% endif %}
+  {% if not embed %}<p><a href="?view=wall{% if back_date %}&amp;date={{ back_date }}{% endif %}">回監控名單</a></p>{% endif %}
 </div>
 {% endblock %}

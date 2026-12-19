@@ -1,5 +1,5 @@
 {# 每一頁的外框（整頁的 HTML）。換頁都用網址參數（?date=、?tab=、?only=、?stock=、?view=wall、?view=stats；沒有 view 是首頁），app.py 讀網址決定畫哪一頁。
-   JavaScript 只做加分的事，沒有它每頁照樣能用：統計頁切換（static/stats.js）、卡片牆從下方拉出個股頁（static/sheet.js）；首頁的報價牆（static/home.js）沒有它只剩主標和連結。交易日選單用 <details> 做成下拉清單、搜尋框是一般的表單。
+   JavaScript 只做加分的事，沒有它每頁照樣能用：統計頁切換（static/stats.js）、監控名單從下方拉出個股頁（static/sheet.js）；首頁的報價牆（static/home.js）沒有它只剩主標和連結。交易日選單用 <details> 做成下拉清單、搜尋框是一般的表單。
    最上面一條固定的導覽列（和首頁同一條）：左邊分頁，右邊各頁自己的東西（header_right：總覽、統計頁是交易日選單和搜尋框，個股頁沒有）、資料截至哪天、深淺色切換。網站名稱只在首頁顯示，其他頁直接從內容開始。
    首頁（home.html）不用這一頁的版面、頁尾：換掉 page 整塊，自己排；body_attrs、viewport、extra_head 給它加 class、全螢幕和自己的 CSS。
    lang：讀螢幕軟體用中文唸；跳到主要內容：鍵盤使用者不用每頁都先跳過標題、交易日選單 #}

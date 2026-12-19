@@ -95,9 +95,9 @@ def stats_response() -> dict:
                    "punishments": 18, "second_punishments": 3},
         "punish_returns": [punish_return(100, 90, 99), punish_return(50, 60, 57), punish_return(20, 21, None, True)],
         "top_punished": [
-            {"stock_id": "6213", "stock_name": "聯茂", "count": 3,
+            {"stock_id": "6213", "stock_name": "聯茂", "industry_code": "28", "count": 3,
              "last_start": datetime.date(2026, 11, 10), "last_end": datetime.date(2026, 11, 16)},
-            {"stock_id": "2466", "stock_name": "冠西電", "count": 2,
+            {"stock_id": "2466", "stock_name": "冠西電", "industry_code": "24", "count": 2,
              "last_start": datetime.date(2026, 10, 1), "last_end": datetime.date(2026, 10, 7)},
         ],
         "industries": [{"industry_code": "28", "punishments": 6, "stocks": 4, "companies": 104},
@@ -107,7 +107,8 @@ def stats_response() -> dict:
         "predictions": {"target_date": NEXT_TRADING_DAYS[0],
                         "notice": [prediction_row("1111", "甲公司", 0.72, 0.64), prediction_row("2222", "乙公司", 0.55, None)],
                         "punish": [prediction_row("1111", "甲公司", 0.72, 0.64)]},
-        "prediction_accuracy": {"days": 29, "flagged": 190, "hits": 108, "listed": 600, "listed_hits": 241},
+        "prediction_accuracy": {"days": 29, "flagged": 190, "hits": 108, "listed": 600, "listed_hits": 241,
+                                "punish_flagged": 9, "punish_hits": 6},
     }
 
 

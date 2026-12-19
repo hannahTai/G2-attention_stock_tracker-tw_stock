@@ -39,7 +39,7 @@ CARD_COLUMNS = """
     next_listed_date, next_punish_round, next_period_start, next_period_end, next_resume_date,
     stock_name, is_listed_today, is_company, close_price, price_change, change_pct, reason_text, clauses, is_counted_today,
     measure_type, trigger_condition, match_interval_minutes, announcement_count,
-    ai_summary, ai_summary_news_ids, ai_summary_at, ai_summary_reused
+    ai_summary, ai_summary_news_ids, ai_summary_at, ai_summary_reused, ai_summary_failed_version
 """
 
 
@@ -69,7 +69,7 @@ def recent_trade_dates(conn: sqlalchemy.Connection, count: int = 30) -> list[dat
     return _dates(conn, sql, count=count)
 
 
-# 卡片牆、個股頁多給的日期（冷卻中的股票用）：這天（含）以前最後一次被列注意（任何款，和 stage_watched_stock 的範圍一樣）
+# 監控名單、個股頁多給的日期（冷卻中的股票用）：這天（含）以前最後一次被列注意（任何款，和 stage_watched_stock 的範圍一樣）
 LAST_LISTED_COLUMN = """
     (SELECT MAX(c.trade_date) FROM stage_notice_clause c
       WHERE c.stock_id = app_card.stock_id AND c.trade_date <= app_card.trade_date) AS last_listed_date
@@ -88,7 +88,7 @@ def add_leave_watch_dates(conn: sqlalchemy.Connection, day: datetime.date, rows:
 
 
 def cards(conn: sqlalchemy.Connection, day: datetime.date) -> list[dict]:
-    """卡片牆：這一天每檔上市公司一列（不放權證、ETF）。"""
+    """監控名單：這一天每檔上市公司一列（不放權證、ETF）。"""
     sql = f"SELECT {CARD_COLUMNS}, {LAST_LISTED_COLUMN} FROM app_card WHERE trade_date = :day AND is_company"
     return add_leave_watch_dates(conn, day, _records(conn, sql, day=day))
 
@@ -98,6 +98,16 @@ def card(conn: sqlalchemy.Connection, stock_id: str, day: datetime.date) -> dict
     sql = f"SELECT {CARD_COLUMNS}, {LAST_LISTED_COLUMN} FROM app_card WHERE stock_id = :stock_id AND trade_date = :day AND is_company"
     rows = add_leave_watch_dates(conn, day, _records(conn, sql, stock_id=stock_id, day=day))
     return rows[0] if rows else None
+
+
+def last_tracked(conn: sqlalchemy.Connection, stock_id: str, day: datetime.date) -> dict:
+    """這一天沒有卡片的股票：stock_name 名稱（上市公司清單上的簡稱，沒有就 None）、
+    last_date day 以前最後一次在監控名單上（被關注）是哪天（從來沒有就 None）。個股頁找不到時寫清楚原因用。"""
+    sql = """
+        SELECT (SELECT short_name FROM app_company WHERE company_id = :stock_id) AS stock_name,
+               (SELECT MAX(trade_date) FROM app_card WHERE stock_id = :stock_id AND trade_date <= :day AND is_company) AS last_date
+    """
+    return _records(conn, sql, stock_id=stock_id, day=day)[0]
 
 
 def counted_dates(conn: sqlalchemy.Connection, stock_id: str, day: datetime.date) -> dict[str, list[datetime.date]]:
@@ -139,6 +149,25 @@ def price_history(conn: sqlalchemy.Connection, stock_id: str, start: datetime.da
         ORDER BY trade_date
     """
     return _records(conn, sql, stock_id=stock_id, start=start, end=end)
+
+
+def halted_days(conn: sqlalchemy.Connection, stock_id: str, start: datetime.date, end: datetime.date) -> list[datetime.date]:
+    """期間內這檔停止買賣的日子（例如減資換發新股）：那天的收盤行情整理好了，
+    但這檔不在收盤行情裡（有成交的 app_stock_price、沒成交的 app_stock_untraded 都沒有），而且那天以前有過收盤價
+    （還沒上市的日子不算）。舊的在前。
+    「整理好了」要兩張都有那天：app_stock_untraded 是後來才加的，沒有那天的（還沒回補）分不出是沒成交還是停止買賣，不算。
+    （每天都有幾檔沒成交：05/04～12/18 每天至少 5 檔，所以有整理的日子 app_stock_untraded 一定有列）"""
+    sql = """
+        SELECT d.trade_date FROM (
+            SELECT DISTINCT trade_date FROM app_stock_untraded WHERE trade_date BETWEEN :start AND :end
+        ) d
+        WHERE EXISTS (SELECT 1 FROM app_stock_price a WHERE a.trade_date = d.trade_date)   -- 一天一次主鍵查詢，不掃整段的收盤
+          AND NOT EXISTS (SELECT 1 FROM app_stock_price p WHERE p.stock_id = :stock_id AND p.trade_date = d.trade_date)
+          AND NOT EXISTS (SELECT 1 FROM app_stock_untraded u WHERE u.stock_id = :stock_id AND u.trade_date = d.trade_date)
+          AND EXISTS (SELECT 1 FROM app_stock_price b WHERE b.stock_id = :stock_id AND b.trade_date < d.trade_date)
+        ORDER BY d.trade_date
+    """
+    return [row["trade_date"] for row in _records(conn, sql, stock_id=stock_id, start=start, end=end)]
 
 
 def punish_history(conn: sqlalchemy.Connection, stock_id: str, start: datetime.date,
@@ -388,11 +417,11 @@ def state_totals(conn: sqlalchemy.Connection, start: datetime.date, day: datetim
     return {k: (v if k == "daily_listed" else int(v)) for k, v in row.items()}
 
 
-def top_punished(conn: sqlalchemy.Connection, start: datetime.date, day: datetime.date, count: int = 10) -> list[dict]:
-    """start～day 公布的處置，被處置最多次的 count 檔（同一次公告兩次只算一次）：stock_id、stock_name、count 幾次、
-    last_start、last_end 最近一次的處置期間。次數一樣的，最近一次比較晚的在前。"""
+def top_punished(conn: sqlalchemy.Connection, start: datetime.date, day: datetime.date) -> list[dict]:
+    """start～day 公布的處置，每檔被處置幾次（同一次公告兩次只算一次）：stock_id、stock_name、
+    industry_code 產業別、count 幾次、last_start、last_end 最近一次的處置期間。次數一樣的，最近一次比較晚的在前。"""
     sql = """
-        SELECT ph.stock_id, MAX(c.short_name) AS stock_name,
+        SELECT ph.stock_id, MAX(c.short_name) AS stock_name, MAX(c.industry_code) AS industry_code,
                COUNT(DISTINCT (ph.period_start, ph.period_end)) AS count,
                MAX(ph.period_start) AS last_start, MAX(ph.period_end) AS last_end
         FROM app_punish_history ph
@@ -400,14 +429,13 @@ def top_punished(conn: sqlalchemy.Connection, start: datetime.date, day: datetim
         WHERE ph.announce_date BETWEEN :start AND :day
         GROUP BY ph.stock_id
         ORDER BY count DESC, last_start DESC, ph.stock_id
-        LIMIT :count
     """
-    return _records(conn, sql, start=start, day=day, count=count)
+    return _records(conn, sql, start=start, day=day)
 
 
-def punish_by_industry(conn: sqlalchemy.Connection, start: datetime.date, day: datetime.date, count: int = 8) -> list[dict]:
+def punish_by_industry(conn: sqlalchemy.Connection, start: datetime.date, day: datetime.date) -> list[dict]:
     """start～day 公布的處置，依產業（app_company.industry_code）分：punishments 幾次（同一次公告兩次只算一次）、
-    stocks 幾檔，companies 這個產業現在有幾家上市公司。次數多的 count 個產業。"""
+    stocks 幾檔，companies 這個產業現在有幾家上市公司。次數多的在前。"""
     sql = """
         WITH ph AS (
             SELECT DISTINCT ph.stock_id, ph.period_start, ph.period_end
@@ -423,28 +451,29 @@ def punish_by_industry(conn: sqlalchemy.Connection, start: datetime.date, day: d
         JOIN listed l ON l.industry_code = c.industry_code
         GROUP BY c.industry_code
         ORDER BY punishments DESC, c.industry_code
-        LIMIT :count
     """
-    return _records(conn, sql, start=start, day=day, count=count)
+    return _records(conn, sql, start=start, day=day)
 
 
 # ---------- 預測（統計頁「未來幾日」）----------
 def notice_predictions(conn: sqlalchemy.Connection, day: datetime.date, threshold: float) -> dict:
     """day 收盤後做的預測（predict/ 寫的 app_notice_prediction）：
     target_date 預測哪一天（那天沒有預測為 None）；
-    notice：明天被列注意的機率（p_notice）≥ threshold 的上市公司，機率高的在前；
+    notice：明天被列注意的機率 ≥ threshold 的上市公司，機率高的在前（聽牌股取 p_notice、p_punish 大的：
+    觸發處置一定要先被列，p_punish 再校正過，p_notice 沒有）；
     punish：聽牌的明天觸發處置的機率（p_punish，app_prediction_result 依差的那一路選第 1 款或第 1～8 款）≥ threshold 的，機率高的在前。
     每列有名稱、機率、網頁點開看的三個數字（ret6、volume_ratio60、notices10），和答案 hit、punish_hit（還不知道是 None）。"""
     target = _dates(conn, "SELECT MAX(target_date) FROM app_notice_prediction WHERE trade_date = :day", day=day)
     if not target:
         return {"target_date": None, "notice": [], "punish": []}
     sql = """
-        SELECT r.stock_id, COALESCE(c.short_name, r.stock_id) AS stock_name, r.p_notice, r.p_punish,
+        SELECT r.stock_id, COALESCE(c.short_name, r.stock_id) AS stock_name,
+               GREATEST(r.p_notice, r.p_punish) AS p_notice, r.p_punish,
                r.ret6, r.volume_ratio60, r.notices10, r.hit, r.punish_hit
         FROM app_prediction_result r
         LEFT JOIN app_company c ON c.company_id = r.stock_id
-        WHERE r.trade_date = :day AND (r.p_notice >= :threshold OR r.p_punish >= :threshold)
-        ORDER BY r.p_notice DESC, r.stock_id
+        WHERE r.trade_date = :day AND GREATEST(r.p_notice, r.p_punish) >= :threshold
+        ORDER BY 3 DESC, r.stock_id
     """
     rows = _records(conn, sql, day=day, threshold=threshold)
     return {
@@ -456,14 +485,18 @@ def notice_predictions(conn: sqlalchemy.Connection, day: datetime.date, threshol
 
 def prediction_accuracy(conn: sqlalchemy.Connection, start: datetime.date, day: datetime.date, threshold: float) -> dict:
     """start～day 做的預測裡已經知道答案的：days 幾天、flagged 機率 ≥ threshold 幾檔、hits 其中真的被列幾檔；
-    基準：listed 當天被列的有幾檔、listed_hits 其中下一個交易日又被列幾檔（「昨天被列的再猜一次」）。
+    基準：listed 當天被列的有幾檔、listed_hits 其中下一個交易日又被列幾檔（「昨天被列的再猜一次」）；
+    punish_flagged 聽牌的觸發處置機率 ≥ threshold 幾檔、punish_hits 其中真的觸發幾檔。
+    被列注意的機率和清單一樣，聽牌股取 p_notice、p_punish 大的。
     包含上線前回算的（backfilled）：都只用那天以前的資料訓練。"""
     sql = """
         SELECT COUNT(DISTINCT r.trade_date) AS days,
-               COUNT(*) FILTER (WHERE r.p_notice >= :threshold) AS flagged,
-               COUNT(*) FILTER (WHERE r.p_notice >= :threshold AND r.hit) AS hits,
+               COUNT(*) FILTER (WHERE GREATEST(r.p_notice, r.p_punish) >= :threshold) AS flagged,
+               COUNT(*) FILTER (WHERE GREATEST(r.p_notice, r.p_punish) >= :threshold AND r.hit) AS hits,
                COUNT(n.stock_id) AS listed,
-               COUNT(n.stock_id) FILTER (WHERE r.hit) AS listed_hits
+               COUNT(n.stock_id) FILTER (WHERE r.hit) AS listed_hits,
+               COUNT(*) FILTER (WHERE r.p_punish >= :threshold AND r.punish_hit IS NOT NULL) AS punish_flagged,
+               COUNT(*) FILTER (WHERE r.p_punish >= :threshold AND r.punish_hit) AS punish_hits
         FROM app_prediction_result r
         LEFT JOIN app_notice_history n ON n.trade_date = r.trade_date AND n.stock_id = r.stock_id
         WHERE r.trade_date BETWEEN :start AND :day AND r.hit IS NOT NULL

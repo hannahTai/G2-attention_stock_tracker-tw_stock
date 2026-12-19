@@ -8,6 +8,7 @@
 """
 import concurrent.futures
 import datetime
+import decimal
 import json
 import os
 import random
@@ -277,7 +278,7 @@ def test_stats_queries_on_a_small_market(db):
         # 6533：被列注意 3 天、11/06 公布處置；0050 不是上市公司。規則引擎只算了 11/05、11/06 兩天：平均每天 3／2 檔
         assert queries.state_totals(conn, days[0], day) == {"listed_stocks": 1, "daily_listed": 1.5, "listed_punished": 1,
                                                             "punished_stocks": 1, "punishments": 1, "second_punishments": 0}
-        assert queries.top_punished(conn, days[0], day) == [{"stock_id": "6533", "stock_name": "6533", "count": 1,
+        assert queries.top_punished(conn, days[0], day) == [{"stock_id": "6533", "stock_name": "6533", "industry_code": "24", "count": 1,
                                                             "last_start": datetime.date(2026, 11, 9),
                                                             "last_end": datetime.date(2026, 11, 13)}]
         # 半導體業現在有 2 家上市公司（2302 已下市不算）
@@ -334,6 +335,24 @@ def test_predictions_replace_hit_states_and_accuracy(db):
             "1111": (0.3, False),     # 只差第 1 款：看 p_clause1；12/15 只列第 10 款，沒觸發
             "2222": (None, None),     # 不是聽牌
             "3333": (0.35, True)}     # 第 1～8 款都算：看 p_counted；12/15 列第 2 款，觸發
+        # 再校正：以前知道結果的聽牌股不到 MIN_PUNISH_CASES 個，不寫參數，網頁照用原本的
+        assert predict_task.calibrate_punish(d1) == 0
+        assert conn.execute(sqlalchemy.text(
+            "SELECT ROUND(p_punish::numeric, 2) FROM app_prediction_result WHERE trade_date = :d AND stock_id = '1111'"),
+            {"d": d1}).scalar() == decimal.Decimal("0.30")
+        # 有參數就套上去（intercept ln 3、slope 1＝勝算乘 3）；不是聽牌的照樣是 NULL
+        conn.execute(sqlalchemy.text(
+            "INSERT INTO app_punish_calibration (trade_date, intercept, slope, cases) VALUES (:d, LN(3), 1, 60)"), {"d": d1})
+        punish = dict(conn.execute(sqlalchemy.text(
+            "SELECT stock_id, ROUND(p_punish::numeric, 2) FROM app_prediction_result WHERE trade_date = :d"), {"d": d1}).fetchall())
+        assert {s: float(p) if p is not None else None for s, p in punish.items()} == {
+            "1111": 0.56,     # 0.3 → 勝算 3/7×3 → 0.5625
+            "2222": None,
+            "3333": 0.62}     # 0.35 → 0.617，比 p_notice（0.4）高
+        # 被列注意的清單取兩個裡大的：觸發處置一定要先被列
+        assert {r["stock_id"]: round(r["p_notice"], 2) for r in queries.notice_predictions(conn, d1, 0.5)["notice"]} == {
+            "1111": 0.8, "2222": 0.7, "3333": 0.62}
+        conn.execute(sqlalchemy.text("DELETE FROM app_punish_calibration"))
         assert conn.execute(sqlalchemy.text(
             "SELECT hit FROM app_prediction_result WHERE trade_date = :d AND stock_id = '2222'"), {"d": d1}).scalar() is False
 
@@ -344,7 +363,8 @@ def test_predictions_replace_hit_states_and_accuracy(db):
         assert [r["stock_id"] for r in queries.notice_predictions(conn, d1, 0.3)["punish"]] == ["3333", "1111"]
         assert queries.notice_predictions(conn, datetime.date(2026, 12, 1), 0.5) == {"target_date": None, "notice": [], "punish": []}
         # 準確率：12/14 機率 ≥ 50% 的兩檔（1111 中、2222 沒中）；12/14 被列的 1111 隔天又被列（基準 1／1）
-        assert queries.prediction_accuracy(conn, d1, d4, 0.5) == {"days": 1, "flagged": 2, "hits": 1, "listed": 1, "listed_hits": 1}
+        assert queries.prediction_accuracy(conn, d1, d4, 0.5) == {"days": 1, "flagged": 2, "hits": 1, "listed": 1, "listed_hits": 1,
+                                                                   "punish_flagged": 0, "punish_hits": 0}
 
 
 def test_target_day_follows_calendar_then_holidays(db):
@@ -442,6 +462,27 @@ def test_episodes_group_one_step_days_and_price_after_ten_days(db):
     a, b = near[0], near[1]
     assert (a["first_close"], a["day10"], a["close10"], a["first_taiex"], a["taiex10"]) == (102, days[12], 112, 20200, 21200)
     assert b["close10"] is None and b["day10"] is None   # 第 10 個交易日還沒到
+
+
+def test_halted_days_are_missing_from_the_whole_price_list(db):
+    """停止買賣：那天的收盤行情整理好了，這檔有成交、沒成交的兩張表都沒有，而且以前有過收盤價。
+    A：11/03、11/04 不在收盤行情裡（停止買賣）；B：11/03 有列、沒成交（不算）；C：11/04 才第一次有收盤價（之前還沒上市，不算）。"""
+    days = list(pd.bdate_range("2026-11-02", "2026-11-05").date)
+    prices = [(days[0], "A"), (days[3], "A"), (days[0], "B"), (days[1], "B"), (days[2], "B"), (days[3], "B"),
+              (days[2], "C"), (days[3], "C")] + [(d, "D") for d in days]   # D 每天都有：每天的收盤行情都整理好了
+    with db.begin() as conn:
+        conn.execute(sqlalchemy.text("INSERT INTO stage_stock_price (trade_date, stock_id, stock_name, close_price, price_change) "
+                                     "VALUES (:d, :s, :s, 10, 0)"), [{"d": d, "s": s} for d, s in prices])
+        conn.execute(sqlalchemy.text("INSERT INTO stage_stock_untraded (trade_date, stock_id, stock_name) VALUES (:d, :s, :s)"),
+                     [{"d": days[1], "s": "B"}] + [{"d": d, "s": "E"} for d in days[:3]])   # E 每天都沒成交；11/05 沒有沒成交的資料
+        conn.execute(sqlalchemy.text("DELETE FROM stage_stock_price WHERE stock_id = 'B' AND trade_date = :d"), {"d": days[1]})
+    with db.connect() as conn:
+        assert queries.halted_days(conn, "A", days[0], days[-1]) == [days[1], days[2]]
+        # 沒成交的表還沒有那天（還沒回補）：分不出是沒成交還是停止買賣，不算停止買賣
+        conn.execute(sqlalchemy.text("DELETE FROM stage_stock_untraded WHERE trade_date = :d"), {"d": days[2]})
+        assert queries.halted_days(conn, "A", days[0], days[-1]) == [days[1]]
+        assert queries.halted_days(conn, "B", days[0], days[-1]) == []
+        assert queries.halted_days(conn, "C", days[0], days[-1]) == []
 
 
 # ---------- analyze 算之前的檢查：往前 30 個營業日都要有資料 ----------
@@ -624,8 +665,16 @@ def test_news_rag_ranks_by_cosine_and_card_summary_shows_in_app_card(db):
            "summary_ok": True, "reused": False, "model": "m"}
     repository.insert_card_summary(row)
     with db.connect() as conn:
-        card = conn.execute(sqlalchemy.text("SELECT ai_summary, ai_summary_news_ids FROM app_card")).one()
+        card = conn.execute(sqlalchemy.text("SELECT ai_summary, ai_summary_news_ids, ai_summary_failed_version FROM app_card")).one()
     assert card.ai_summary == "因累積漲幅太大被列注意。" and card.ai_summary_news_ids == [url_md5(NEWS_LINK)]
+    assert card.ai_summary_failed_version is None
+    # 新一版（v2）沒通過檢查：照樣顯示 v1 的摘要；ai_summary_failed_version 是最新寫過那一版
+    repository.insert_card_summary({**row, "prompt_version": "v2", "summary_ok": False})
+    with db.connect() as conn:
+        card = conn.execute(sqlalchemy.text("SELECT ai_summary, ai_summary_failed_version FROM app_card")).one()
+    assert (card.ai_summary, card.ai_summary_failed_version) == ("因累積漲幅太大被列注意。", "v2")
+    with db.begin() as conn:   # 下面只看 v1
+        conn.execute(sqlalchemy.text("DELETE FROM tw_stock.ai_card_summary WHERE prompt_version = 'v2'"))
     assert repository.previous_card_summary("2330", datetime.date(2026, 11, 21), "v1")["summary"] == row["summary"]
 
     # 寫完以後又出現新的公告：不算寫過（下一輪重寫）；重寫換掉原本那列。announcement_count 是 NULL 的舊列不重寫
@@ -685,7 +734,7 @@ def test_same_story_grouped_and_listed_once(db):
 
 
 def test_card_summary_reads_only_stage_and_ai(db):
-    """卡片 AI 摘要只讀 stage 和公告分類：要寫哪幾張（和卡片牆同一批：往前 30 個交易日被列注意過的上市公司，
+    """卡片 AI 摘要只讀 stage 和公告分類：要寫哪幾張（和監控名單同一批：往前 30 個交易日被列注意過的上市公司，
     stage_watched_stock）、事實（今天沒被列注意的帶最近一次被列注意）、公告。"""
     day = datetime.date(2026, 11, 20)
     with db.begin() as conn:
@@ -748,7 +797,7 @@ def test_card_summary_reads_only_stage_and_ai(db):
     earlier = repository.card_facts("1101", day)   # 今天沒被列注意：帶最近一次被列注意
     assert not earlier["is_listed_today"] and earlier["stock_name"] == "台泥"
     assert earlier["last_notice"]["trade_date"] == datetime.date(2026, 11, 18) and earlier["last_notice"]["clauses"] == "1"
-    assert repository.card_facts("9910", day) is None   # 沒被列注意過、沒處置、不在名單上：不是卡片牆上的股票
+    assert repository.card_facts("9910", day) is None   # 沒被列注意過、沒處置、不在名單上：不是監控名單上的股票
     [announcement] = repository.recent_announcements("2330", datetime.date(2026, 10, 21), day)
     assert (announcement["category"], announcement["is_negative"], announcement["ai_summary"]) == ("其他", True, "子公司破產")
     # 11/20 的注意股在清單之後才抓到（清單是下午的舊的）：先不寫，等新聞線重抓

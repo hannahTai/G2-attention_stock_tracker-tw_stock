@@ -1,6 +1,6 @@
 // 深淺色：在 <head> 裡同步載入（不加 defer），畫面畫出來以前就決定好，不會先閃一下深色。
 // 使用者按過切換鈕就照他選的（存在 localStorage）；沒按過跟著系統設定，系統改了也跟著改。
-// 換了以後發 themechange 事件（home.js 的報價牆重讀顏色）；同一個瀏覽器的其他分頁、卡片牆拉出的個股頁（iframe）也跟著換。
+// 換了以後發 themechange 事件（home.js 的報價牆重讀顏色）；同一個瀏覽器的其他分頁、監控名單拉出的個股頁（iframe）也跟著換。
 (() => {
   const root = document.documentElement, KEY = 'theme', light = matchMedia('(prefers-color-scheme: light)');
   const saved = () => { try { const t = localStorage.getItem(KEY); return t === 'light' || t === 'dark' ? t : null; } catch { return null; } };

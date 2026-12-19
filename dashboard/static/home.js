@@ -1,5 +1,5 @@
 // 首頁（templates/home.html）：全幅報價牆。
-//   牆：卡片牆列出的股票散在格子裡（左邊色條＝狀態顏色），其他格是裝飾用的代號和跳動的小長條，整面一直往上捲、跟著游標微微浮動。
+//   牆：監控名單列出的股票散在格子裡（左邊色條＝狀態顏色），其他格是裝飾用的代號和跳動的小長條，整面一直往上捲、跟著游標微微浮動。
 //   追蹤框：沒人動時自己飄；滑到一檔上框住它；點一下鎖定，右邊出現小卡（狀態、大字、進度、處置資訊）。
 //   看個股頁：不換頁，從下面拉出個股頁（iframe 載入 ?stock=…&embed=1）；Ctrl／⌘／Shift 點照樣另開分頁。
 //   捲動：滾輪、拖曳（手機也行）、方向鍵、PageUp／PageDown；手動捲的時候自動捲動先停，放手 3 秒後接回。
@@ -163,7 +163,7 @@
     $('pPill').textContent = s.status; $('pPill').hidden = !s.status;
     $('pLead').textContent = s.headline;
     $('pProg').innerHTML = s.progress ? `<span class="bar">${s.progress.kept_cells.map(on => `<i class="${on ? 'on' : ''}"></i>`).join('')}</span><span>${esc(s.progress.label)}</span>` : '';
-    const chg = s.change ? ` <span class="chg ${esc(s.change.kind)} mono">${esc(s.change.text)}</span>` : '';   // 收盤價後面的漲跌，顏色同卡片牆
+    const chg = s.change ? ` <span class="chg ${esc(s.change.kind)} mono">${esc(s.change.text)}</span>` : '';   // 收盤價後面的漲跌，顏色同監控名單
     $('pFacts').innerHTML = s.facts.map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}${a === '收盤' ? chg : ''}</dd>`).join('');
     $('pTags').innerHTML = s.tags.map(t => `<span>${esc(t)}</span>`).join(''); $('pTags').hidden = !s.tags.length;
     $('pSum').textContent = s.summary; $('pSum').hidden = !s.summary;
@@ -188,7 +188,7 @@
   });
   $('pClose').addEventListener('click', unlock);
 
-  // 主標框裡的分頁按鈕：按一下關掉那一區、再按打開；Ctrl／⌘／Shift 點照樣開卡片牆
+  // 主標框裡的分頁按鈕：按一下關掉那一區、再按打開；Ctrl／⌘／Shift 點照樣開監控名單
   const targets = document.querySelectorAll('.targets a[data-section]');
   for (const a of targets) a.addEventListener('click', e => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
@@ -200,7 +200,7 @@
     if (locked && !shown(locked)) unlock();
   });
 
-  // 看個股頁：從下面拉出（static/sheet.js，和卡片牆同一種面板）；關掉後焦點回到「看個股頁」
+  // 看個股頁：從下面拉出（static/sheet.js，和監控名單同一種面板）；關掉後焦點回到「看個股頁」
   const sheet = Sheet.create();
   $('pGo').addEventListener('click', e => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || !locked) return; e.preventDefault(); sheet.open(stockHref(locked.stock), $('pGo')); });
   // Esc：面板開著時 sheet.js 先關面板（defaultPrevented），沒開才解除鎖定

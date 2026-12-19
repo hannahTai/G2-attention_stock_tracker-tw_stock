@@ -141,7 +141,7 @@ CREATE TABLE IF NOT EXISTS ai_card_summary (
 -- 舊的資料庫（這一欄加進來以前建的表）：補上這一欄，舊的列是 NULL（不會因為這一欄重寫）
 ALTER TABLE ai_card_summary ADD COLUMN IF NOT EXISTS announcement_count INT;
 CREATE INDEX IF NOT EXISTS idx_ai_card_summary_stock ON ai_card_summary (stock_id, card_date);   -- app_card 用它接
-COMMENT ON TABLE ai_card_summary IS '卡片 AI 摘要：卡片牆上的每一張（stage_watched_stock）每天 2～3 句白話（最近為什麼漲跌、公告和新聞裡的原因）';
+COMMENT ON TABLE ai_card_summary IS '卡片 AI 摘要：監控名單上的每一張（stage_watched_stock）每天 2～3 句白話（最近為什麼漲跌、公告和新聞裡的原因）';
 COMMENT ON COLUMN ai_card_summary.card_id IS '卡片代號：md5(證券代號_日期)，例如 md5(''2330_20261120'')；ai_llm_call.ref_key 記這個';
 COMMENT ON COLUMN ai_card_summary.prompt_version IS 'prompt 版本（ai/card_summarizer.py 的 PROMPT_VERSION）';
 COMMENT ON COLUMN ai_card_summary.stock_id IS '證券代號';

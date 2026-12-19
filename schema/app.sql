@@ -103,3 +103,19 @@ COMMENT ON COLUMN app_notice_prediction.volume_ratio60 IS '當天成交量是前
 COMMENT ON COLUMN app_notice_prediction.notices10 IS '近 10 個交易日（含當天）被列注意幾天；網頁點開時顯示';
 COMMENT ON COLUMN app_notice_prediction.backfilled IS 'true＝上線前用 walk-forward 回算的（只用那天以前的資料訓練）；false＝當天收盤後實際算的';
 COMMENT ON COLUMN app_notice_prediction.created_at IS '寫入時間（台灣時間）';
+
+-- 聽牌股「明天觸發處置」的機率再校正（predict/task.py 的 calibrate_punish 寫入）：一天一列，存 Platt 的兩個參數，
+-- app_prediction_result 套用到那天的聽牌股。存參數不存每檔的結果：之後 app_progress 重算、聽牌的換了，也照樣套得到
+CREATE TABLE IF NOT EXISTS app_punish_calibration (
+    trade_date DATE         NOT NULL PRIMARY KEY,
+    intercept  REAL         NOT NULL,
+    slope      REAL         NOT NULL,
+    cases      INT          NOT NULL,
+    created_at TIMESTAMP(0) NOT NULL DEFAULT LOCALTIMESTAMP(0)
+);
+COMMENT ON TABLE app_punish_calibration IS '聽牌股明天觸發處置的機率再校正：模型是對全部股票校正的，聽牌股剛連續被列，原本的機率每一段都低了 15～20 個百分點';
+COMMENT ON COLUMN app_punish_calibration.trade_date IS '套用到哪一天的預測（app_notice_prediction.trade_date）';
+COMMENT ON COLUMN app_punish_calibration.intercept IS 'Platt：校正後＝1／(1＋e^-(intercept＋slope×logit(原本的機率)))';
+COMMENT ON COLUMN app_punish_calibration.slope IS '同上';
+COMMENT ON COLUMN app_punish_calibration.cases IS '用了幾個例子：那天收盤時已經知道結果的聽牌股（至少 predict/model.py 的 MIN_PUNISH_CASES 個；不夠的那天沒有列）';
+COMMENT ON COLUMN app_punish_calibration.created_at IS '寫入時間（台灣時間）';

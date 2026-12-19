@@ -158,6 +158,22 @@ COMMENT ON COLUMN stage_stock_price.volume_shares IS '成交股數';
 COMMENT ON COLUMN stage_stock_price.loaded_at IS '寫入時間（台灣時間）';
 COMMENT ON COLUMN stage_stock_price.source_fetched_at IS '來自哪次抓取（raw 的 fetched_at）；寫入時只讓比較新的覆蓋';
 
+-- 收盤行情裡有列、但那天沒成交的（收盤價「--」）。和 stage_stock_price 一起看：那天的收盤行情兩邊都沒有這檔＝停止買賣（例如減資換發新股）
+CREATE TABLE IF NOT EXISTS stage_stock_untraded (
+    trade_date        DATE           NOT NULL,
+    stock_id          VARCHAR(10)    NOT NULL,
+    stock_name        VARCHAR(50),
+    loaded_at         TIMESTAMP(0) NOT NULL DEFAULT LOCALTIMESTAMP(0),
+    source_fetched_at TIMESTAMP(6),
+    PRIMARY KEY (trade_date, stock_id)
+);
+COMMENT ON TABLE stage_stock_untraded IS '每日收盤行情裡有列、那天沒成交（收盤價「--」）的股票；收盤行情根本沒列的（停止買賣）兩張表都沒有';
+COMMENT ON COLUMN stage_stock_untraded.trade_date IS '交易日';
+COMMENT ON COLUMN stage_stock_untraded.stock_id IS '證券代號';
+COMMENT ON COLUMN stage_stock_untraded.stock_name IS '證券名稱';
+COMMENT ON COLUMN stage_stock_untraded.loaded_at IS '寫入時間（台灣時間）';
+COMMENT ON COLUMN stage_stock_untraded.source_fetched_at IS '來自哪次抓取（raw 的 fetched_at）；寫入時只讓比較新的覆蓋';
+
 CREATE TABLE IF NOT EXISTS stage_holiday (
     holiday_date      DATE         NOT NULL,
     holiday_name      VARCHAR(100) NOT NULL,

@@ -38,7 +38,7 @@
 | `raw_punish` | 查詢日期 | `stage_punish`、`stage_punish_day` |
 | `raw_punish_watchlist` | 名單上的資料日期 | `stage_punish_watchlist` |
 | `raw_market_daily` | 月份 | `stage_trading_day` |
-| `raw_stock_price` | 查詢日期 | `stage_stock_price` |
+| `raw_stock_price` | 查詢日期 | `stage_stock_price`、`stage_stock_untraded` |
 | `raw_holiday` | 西元年 | `stage_holiday` |
 | `raw_company` | 抓取日期 | `stage_company` |
 | `raw_announcement` | 公司代號_月份 | `stage_announcement` |
@@ -63,6 +63,7 @@
 | `stage_punish_watchlist` | 官方注意累計名單的一檔 | data_date, stock_id | 11/09–11/20（API 只有最新一天，11/09 開始每天抓） |
 | `stage_trading_day` | 一天（有沒有交易） | trade_date | 05/01–11/20 |
 | `stage_stock_price` | 某天某檔的收盤行情（那天有成交的） | trade_date, stock_id | 05/04–11/20 |
+| `stage_stock_untraded` | 某天收盤行情裡有列、沒成交的一檔 | trade_date, stock_id | 05/04–12/18 |
 | `stage_holiday` | 官方開休市日期的一天 | holiday_date | 2026、2027 全年 |
 | `stage_company` | 一家上市公司 | company_id | 11/20 快照 |
 | `stage_announcement` | 一則重大訊息 | company_id, enter_date, serial_number | 04/01–11/20（發言日期；7,391 則） |
@@ -216,6 +217,18 @@ stage 表之間用哪個欄位對起來（關聯是邏輯上的，資料庫沒�
 
 - 卡片上的收盤價、漲跌幅從這裡拿（`app_card.close_price`、`change_pct`）；注意股公告也有收盤價，但只有當天被列的才有。
 
+### stage_stock_untraded　收盤行情裡有列、沒成交的
+
+- 來源：和 `stage_stock_price` 同一份 `raw_stock_price`，收盤價不是數字（「--」）的列。
+- 停止買賣（例如減資換發新股）的股票，那天的收盤行情根本沒列：`stage_stock_price`、`stage_stock_untraded` 都沒有。
+  個股頁的走勢圖用這點分出「沒有成交」和「停止買賣」。
+
+| 欄位 | 型別 | API 欄位 | 轉換／說明 |
+|---|---|---|---|
+| trade_date | DATE | — | 回應的列沒有日期，用查詢的那天 |
+| stock_id | VARCHAR(10) | 證券代號 | 去空白 |
+| stock_name | VARCHAR(50) | 證券名稱 | 去空白 |
+
 ### stage_holiday　開休市日期
 
 - 來源：`raw_holiday`（證交所 `GET /rwd/zh/holidaySchedule/holidaySchedule`，`date`＝那年 1 月 1 日 → `data`）
@@ -298,7 +311,7 @@ stage 表之間用哪個欄位對起來（關聯是邏輯上的，資料庫沒�
 ### stage_news　新聞
 
 - 來源：`raw_stock_news`（FinMind `GET /api/v4/data?dataset=TaiwanStockNews&data_id=<代號>&start_date=<日期>`，一檔一天）
-- 只抓被關注的上市公司（`stage_watched_stock`：往前 30 個交易日被列注意過的上市公司，和卡片牆、重大訊息同一批），每檔那天和往前 7 天，由新聞線的 `crawler/producer.py` 抓。
+- 只抓被關注的上市公司（`stage_watched_stock`：往前 30 個交易日被列注意過的上市公司，和監控名單、重大訊息同一批），每檔那天和往前 7 天，由新聞線的 `crawler/producer.py` 抓。
 - 一則新聞一列：FinMind 一檔一檔查，好幾檔都有的新聞，時間、標題以最新一次抓到的為準。只有標題、連結、媒體、時間，不存內文（著作權）。
 
 | 欄位 | 型別 | API 欄位 | 轉換／說明 |
@@ -411,16 +424,31 @@ stage 表之間用哪個欄位對起來（關聯是邏輯上的，資料庫沒�
 | backfilled | BOOLEAN | true＝上線前回算的；false＝當天收盤後實際算的（回算不蓋掉實際算的） |
 | created_at | TIMESTAMP(0) | 寫入時間（台灣時間） |
 
+### app_punish_calibration　聽牌股觸發處置機率的再校正
+
+由 `predict/task.py` 的 `calibrate_punish` 寫入（`predict_notice` 寫好預測之後；回算時也一樣）。模型是對全部股票校正的，聽牌股剛連續被列，原本「明天觸發處置」的機率每一段都低了 15～20 個百分點；用那天收盤時已經知道結果的聽牌股（至少 50 個），對原本機率的 logit 做邏輯迴歸（Platt），存兩個參數，`app_prediction_result` 套用到那天的聽牌股。存參數不存每檔的結果：之後 `app_progress` 重算、聽牌的換了，也照樣套得到。例子不夠的那天沒有列。
+
+主鍵：trade_date
+
+| 欄位 | 型別 | 說明 |
+|---|---|---|
+| trade_date | DATE | 套用到哪一天的預測（`app_notice_prediction.trade_date`） |
+| intercept | REAL | 校正後＝1／(1＋e^-(intercept＋slope×logit(原本的機率)))，原本的機率夾在 0.001～0.999 |
+| slope | REAL | 同上 |
+| cases | INT | 用了幾個例子 |
+| created_at | TIMESTAMP(0) | 寫入時間（台灣時間） |
+
 ### VIEW（給網頁讀）
 
 VIEW 是存起來的查詢，不複製資料；網頁查的時候資料庫才去讀 stage（和 ai）表。網頁的 SQL 只寫 `app_*`，stage 欄位改了只要改 VIEW。
 
 | VIEW | 給哪個畫面 | 內容 |
 |---|---|---|
-| `app_card` | 卡片牆、個股卡片上半部 | `app_progress` 每一列，加上 `stock_name`、`is_listed_today`、`is_company`（上市公司；卡片牆只放這些，不放權證、ETF）、`close_price`（`stage_stock_price` 當天的收盤；還沒抓到就用注意股公告上的）、`price_change`、`change_pct`（漲跌、漲跌幅 %＝漲跌 ÷（收盤－漲跌）× 100，只有收盤行情有）、`reason_text`、`clauses`（今天被列第幾款，例如 `1,2`）、`is_counted_today`、處置中那次的 `measure_type`／`trigger_condition`／`match_interval_minutes`（和 `app_punish_history` 同名）、`announcement_count`（近 30 個交易日公告則數）、`ai_summary`、`ai_summary_news_ids`、`ai_summary_at`、`ai_summary_reused`（卡片 AI 摘要最新一版、通過檢查的，用到的新聞、寫的時間、是不是沿用前一天的；網頁只顯示摘要和新聞，不顯示寫的時間） |
+| `app_card` | 監控名單、個股卡片上半部 | `app_progress` 每一列，加上 `stock_name`、`is_listed_today`、`is_company`（上市公司；監控名單只放這些，不放權證、ETF）、`close_price`（`stage_stock_price` 當天的收盤；還沒抓到就用注意股公告上的）、`price_change`、`change_pct`（漲跌、漲跌幅 %＝漲跌 ÷（收盤－漲跌）× 100，只有收盤行情有）、`reason_text`、`clauses`（今天被列第幾款，例如 `1,2`）、`is_counted_today`、處置中那次的 `measure_type`／`trigger_condition`／`match_interval_minutes`（和 `app_punish_history` 同名）、`announcement_count`（近 30 個交易日公告則數）、`ai_summary`、`ai_summary_news_ids`、`ai_summary_at`、`ai_summary_reused`（卡片 AI 摘要最新一版、通過檢查的，用到的新聞、寫的時間、是不是沿用前一天的；網頁顯示摘要、新聞和「MM/DD HH:MM 產生」）、`ai_summary_failed_version`（那天寫過的最新一版沒通過檢查時是哪一版；沒有摘要時 API 和現在的 prompt 版本比，說明原因：沒通過檢查，或還沒寫） |
 | `app_trading_day` | 注意紀錄格子、公告和處置紀錄的起日；統計頁聽牌之後第 10 個交易日、出關後第 5 個交易日、和大盤比 | `stage_trading_day` 裡有交易的日子（`trade_date`）和加權指數收盤（`taiex_index`） |
-| `app_prediction_result` | 統計頁「未來幾日」的預測、準確率 | `app_notice_prediction` 每一列，加上答案：`hit`（target_date 被列注意＝true；那天的注意股已經整理好、沒被列＝false；還不知道、或 target_date 後來臨時休市＝NULL）、`counted_hit`（同上，只看第 1～8 款）、`p_punish`／`punish_hit`（聽牌的明天觸發處置的機率和答案，照 `app_progress` 差的那一路：只差連續 3 次第 1 款的看 `p_clause1`、第 1 款，其他的看 `p_counted`、第 1～8 款；不是聽牌的是 NULL） |
+| `app_prediction_result` | 統計頁「未來幾日」的預測、準確率 | `app_notice_prediction` 每一列，加上答案：`hit`（target_date 被列注意＝true；那天的注意股已經整理好、沒被列＝false；還不知道、或 target_date 後來臨時休市＝NULL）、`counted_hit`（同上，只看第 1～8 款）、`p_punish_raw`／`punish_hit`（聽牌的明天觸發處置的模型原本機率和答案，照 `app_progress` 差的那一路：只差連續 3 次第 1 款的看 `p_clause1`、第 1 款，其他的看 `p_counted`、第 1～8 款；不是聽牌的是 NULL）、`p_punish`（網頁用的：那天在 `app_punish_calibration` 有參數就套上去，最高到 `p_notice` 和 0.99；沒有就用 `p_punish_raw`） |
 | `app_stock_price` | 個股頁的股價走勢、統計頁聽牌之後、處置期間和出關後的股價 | `stage_stock_price` 的每日收盤（`trade_date`、`stock_id`、`close_price`、`price_change`） |
+| `app_stock_untraded` | 個股頁走勢圖分出沒有成交、停止買賣 | `stage_stock_untraded` 的 `trade_date`、`stock_id`；那天收盤行情整理好了、這檔兩張都沒有、以前有過收盤價＝停止買賣 |
 | `app_calendar` | 統計頁（之後幾個交易日） | `stage_trading_day` 每一天的 `trade_date`、`is_trading`（含已知沒交易的，例如颱風假）：日曆上有的日子照實際，沒有的（還沒發生，或市場成交還沒抓到）才推算，和預測的目標日一樣 |
 | `app_holiday` | 統計頁（未來幾天出關） | `stage_holiday` 每一列的 `holiday_date`、`is_trading`（名稱是「…交易日」的：開始交易日、最後交易日、補行交易日有交易＝true；其他休市＝false）。推算還沒發生的交易日＝週一～五扣掉休市日、加上週末補行交易的，和規則引擎、預測一樣 |
 | `app_company` | 統計頁（只算上市公司；產業分布用 `industry_code`，「共幾家」用 `is_listed_now`） | `stage_company` 的 `company_id`、`short_name`、`industry_code`（證交所產業別代碼）、`is_listed_now`（在最新的上市公司清單上；下市的留著但為否）；統計頁和 `app_card.is_company` 同一個判斷（下市的也算，那時候是上市公司） |
@@ -432,7 +460,7 @@ VIEW 是存起來的查詢，不複製資料；網頁查的時候資料庫才去
 ### stage_watched_stock　關注的股票（VIEW）
 
 - 每個交易日關注哪些股票：往前 30 個交易日（含當天）被列注意過的（看 `stage_notice_clause`，和規則引擎一樣）。處置中、在注意累計名單上的一定是最近被列注意過的，不用另外加。
-- 規則只寫在這裡：規則引擎（analyze，寫 `app_progress`＝卡片牆）、新聞摘要、卡片 AI 摘要都用它決定要算、要寫哪些。新聞線的 crawler 抓重大訊息、新聞也讀它（股價線整理好當天的注意股以後；那天還沒有名單就用之前最近一個交易日的）。
+- 規則只寫在這裡：規則引擎（analyze，寫 `app_progress`＝監控名單）、新聞摘要、卡片 AI 摘要都用它決定要算、要寫哪些。新聞線的 crawler 抓重大訊息、新聞也讀它（股價線整理好當天的注意股以後；那天還沒有名單就用之前最近一個交易日的）。
 - 寫在 `schema/view.sql`。
 
 | 欄位 | 型別 | 說明 |
@@ -510,7 +538,7 @@ AI 項目的結果（由 `ai/task.py` 寫入）。和 `app_*` 分開：`app_*` �
 
 ### ai_card_summary　卡片 AI 摘要
 
-- 由 `summarize_card` 寫入：卡片牆上的每一張（`stage_watched_stock`：往前 30 個交易日被列注意過的上市公司）；不讀規則引擎的結果。一檔一天一列、每個 prompt 版本一列。模型 `claude-haiku-5-5`（`.env` 的 `AI_CARD_MODEL`）。
+- 由 `summarize_card` 寫入：監控名單上的每一張（`stage_watched_stock`：往前 30 個交易日被列注意過的上市公司）；不讀規則引擎的結果。一檔一天一列、每個 prompt 版本一列。模型 `claude-haiku-5-5`（`.env` 的 `AI_CARD_MODEL`）。
 - 輸入只讀 stage 和其他 AI 結果（不讀 app）：被列注意的原因（款次換成白話、官方寫的情況；今天沒被列注意的，帶最近一次被列注意的日期和那天的情況）、處置中的期間和撮合間隔、今天的漲跌幅（今天被列注意的才給：每天變，前一天的摘要才能沿用）、近 30 天公告和公告分類、新聞 RAG 挑出的新聞（最多 5 則，標題＋新聞摘要）。不給第幾款、離處置還差幾次、收盤價本身。
 - 輸入的雜湊值和前一天一樣就沿用前一天的摘要（`reused`＝是），不呼叫 API。
 - 寫完以後又出現新的公告（現在那天往前 30 天的公告比 `announcement_count` 多，例如傍晚才發的），下一輪新聞線重寫，換掉原本那列。

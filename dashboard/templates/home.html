@@ -1,7 +1,7 @@
 {# 首頁（沒有 view 的網址，也就是 /）：全幅報價牆。牆、追蹤框、鎖定小卡都在 static/home.js 畫（canvas），這裡只放外框和資料。
-   牆上的股票＝卡片牆列出的股票（render.home_html 整理好，放在 #home-data 給 home.js 讀）；其他格是裝飾用的代號，不是真的報價。
+   牆上的股票＝監控名單列出的股票（render.home_html 整理好，放在 #home-data 給 home.js 讀）；其他格是裝飾用的代號，不是真的報價。
    點一檔：右邊（手機在下面）出現小卡，寫狀態、大字、進度、處置資訊；「看個股頁」從下面拉出個股頁（約 60% 高，iframe 載入 embed=1）。
-   沒有 JavaScript 時：看得到主標和到卡片牆的連結。 #}
+   沒有 JavaScript 時：看得到主標和到監控名單的連結。 #}
 {% extends "base.html" %}
 {% block viewport %}, viewport-fit=cover{% endblock %}
 {% block extra_head %}<link rel="stylesheet" href="/static/home.css?v={{ static_version['home.css'] }}">{% endblock %}
@@ -25,9 +25,9 @@
   <h1>注意股，還差幾步？</h1>
   <p>點一檔被盯上的股票，看它還差幾次會被處置、哪天開始受限。</p>
   <p class="hint">滾輪或拖曳可以捲動報價牆。{% if notice %}<br>{{ notice }}{% endif %}</p>
-  <div class="targets" aria-label="到卡片牆">
-    {# 卡片牆的每個分頁（順序、色點和卡片牆一樣，急迫的在前），分兩行：上面四個處置的狀態，下面差 2 次、當日被列、冷卻中；0 檔的淡一點。
-       有 JavaScript 時按了是篩選背後的報價牆（預設全選；按一下關掉那一區、再按打開，只亮選了的那幾區，home.js）；沒有時照樣是到卡片牆那個分頁的連結 #}
+  <div class="targets" aria-label="到監控名單">
+    {# 監控名單的每個分頁（順序、色點和監控名單一樣，急迫的在前），分兩行：上面四個處置的狀態，下面差 2 次、當日被列、冷卻中；0 檔的淡一點。
+       有 JavaScript 時按了是篩選背後的報價牆（預設全選；按一下關掉那一區、再按打開，只亮選了的那幾區，home.js）；沒有時照樣是到監控名單那個分頁的連結 #}
     {% set dot = {"punish": "var(--seal)", "leave_tomorrow": "var(--violet)", "soon": "var(--orange)", "one": "var(--amber)",
                   "two": "var(--two)", "today": "var(--today)", "cooling": "var(--cool)"} %}
     {% for row in [["punish", "leave_tomorrow", "soon", "one"], ["two", "today", "cooling"]] %}

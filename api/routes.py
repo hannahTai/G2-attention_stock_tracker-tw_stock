@@ -2,7 +2,7 @@
 
   GET /health                  網站活著、資料庫連得上
   GET /dates                   最近 30 個有算的交易日（日期選單用）
-  GET /cards?date=             這一天每檔上市公司一列（卡片牆）
+  GET /cards?date=             這一天每檔上市公司一列（監控名單）
   GET /stocks/{stock_id}?date= 個股頁要的全部資料
   GET /stats?date=             統計頁要的全部資料
 
@@ -17,8 +17,10 @@ import fastapi
 import sqlalchemy
 import sqlalchemy.exc
 
+from ai.card_summarizer import PROMPT_VERSION
 from api import queries
-from common import rules
+from common import date_utils, rules
+from common.config import NEWS_LOOKBACK_DAYS
 from common.date_utils import parse_yyyymmdd_strict
 from common.repository import get_engine
 
@@ -90,6 +92,35 @@ def list_cards(date: str | None = fastapi.Query(None, description=DATE_HELP)) ->
         return {"trade_date": day, "cards": queries.cards(conn, day)}
 
 
+def summary_missing(card: dict, day: datetime.date) -> str | None:
+    """沒有卡片 AI 摘要的原因（有摘要是 None）：failed＝現在這一版（PROMPT_VERSION）寫了但沒通過檢查
+    （舊版沒通過、這一版還沒寫的不算，照下面算）；
+    pending＝還沒寫、之後還會寫（新聞線每輪補往前 NEWS_LOOKBACK_DAYS 天內沒寫成的）；
+    none＝更早的日子，之後不會再寫（AI 摘要開始以前，或當時資料一直沒到齊）。"""
+    if card.get("ai_summary"):
+        return None
+    if card.get("ai_summary_failed_version") == PROMPT_VERSION:
+        return "failed"
+    return "pending" if (date_utils.today() - day).days <= NEWS_LOOKBACK_DAYS else "none"
+
+
+def missing_stock(conn: sqlalchemy.Connection, stock_id: str, day: datetime.date) -> dict:
+    """個股頁找不到這一天的卡片：message 用文字說清楚為什麼——這裡只追蹤近 rules.WATCH_WINDOW_DAYS 個交易日被列注意過的上市公司，
+    這檔最近沒有被列注意；last_date：以前在追蹤名單上的最後一天（沒有為 None），網頁做成「看那天的資料」連結，點了才看。"""
+    found = queries.last_tracked(conn, stock_id, day)
+    who = f"{found['stock_name']} {stock_id}" if found["stock_name"] else stock_id
+    window = rules.WATCH_WINDOW_DAYS
+    rule = f"這裡只追蹤最近 {window} 個交易日內被列為注意股的上市公司"
+    last = found["last_date"]
+    if last:
+        message = (f"{who} 最近 {window} 個交易日沒有被列為注意股，所以 {day:%m/%d} 沒有它的資料"
+                   f"（{rule}；它最後一次在追蹤名單上是 {last:%m/%d}）。")
+    else:   # 只說資料裡看得到的：可能不是上市公司（ETF、權證），或被列注意是在資料開始以前
+        message = (f"{who} 在 {day:%m/%d} 以前都不在追蹤名單上，所以沒有它的資料"
+                   f"（{rule}；ETF、權證這類不是上市公司的不追蹤）。")
+    return {"message": message, "last_date": last.isoformat() if last else None}
+
+
 @router.get("/stocks/{stock_id}", tags=[TAG_STOCK])
 def get_stock(stock_id: str, date: str | None = fastapi.Query(None, description=DATE_HELP)) -> dict:
     """個股：卡片、四條路徑計入的日子、近 30 個營業日的注意紀錄、近 90 個營業日的收盤價（走勢圖）、處置紀錄、公開資訊（重大訊息）、
@@ -98,7 +129,7 @@ def get_stock(stock_id: str, date: str | None = fastapi.Query(None, description=
         day = pick_day(conn, parse_date(date))
         card = queries.card(conn, stock_id, day)
         if card is None:
-            raise fastapi.HTTPException(status_code=404, detail=f"{day:%m/%d} 沒有 {stock_id} 的資料")
+            raise fastapi.HTTPException(status_code=404, detail=missing_stock(conn, stock_id, day))
         # 走勢圖可以看 30、60、90 個交易日，一次抓 90 天；注意紀錄、處置紀錄只要近 30 天，從裡面挑（條件和 SQL 一樣）
         price_days = queries.trading_days(conn, day, PRICE_DAYS)
         days = price_days[-30:]
@@ -116,6 +147,7 @@ def get_stock(stock_id: str, date: str | None = fastapi.Query(None, description=
             # 走勢圖：近 90 個交易日、每天的收盤價、被列注意的日子（款次）、處置期間
             "price_days": price_days,
             "prices": queries.price_history(conn, stock_id, price_start, day),
+            "price_halts": queries.halted_days(conn, stock_id, price_start, day),   # 停止買賣的日子（沒有收盤價，說明寫「停止買賣」）
             "price_notices": [{"trade_date": n["trade_date"], "clauses": n["clauses"]} for n in notices],
             "price_punishments": [{"period_start": p["period_start"], "period_end": p["period_end"]} for p in punishments],
             "announcements": queries.announcements(conn, stock_id, start, day),
@@ -123,6 +155,7 @@ def get_stock(stock_id: str, date: str | None = fastapi.Query(None, description=
                             "reused": bool(card.get("ai_summary_reused")),
                             "sources": queries.news_by_ids(conn, card["ai_summary_news_ids"] or [])}
                            if card.get("ai_summary") else None),
+            "ai_summary_missing": summary_missing(card, day),
             "news": queries.stock_news(conn, stock_id, start, day),   # 含當天；資料庫裡有幾天就列幾天（被關注的日子才抓新聞）
         }
 
@@ -132,7 +165,7 @@ def get_stats(date: str | None = fastapi.Query(None, description=DATE_HELP)) -> 
     """統計頁：之後 5 個交易日（未來出關日程）、這天收盤後的預測（明天誰會被列注意、聽牌的誰會觸發處置）和準確率，
     和歷史統計（STATS_START 新制施行以來）：
     每一段聽牌（有沒有被處置、聽牌之後的股價和加權指數）、每週新增處置、概況、每次處置期間和出關後的股價、
-    最常被處置的股票、各產業被處置幾次。
+    每檔被處置幾次（含產業別）、各產業被處置幾次（方塊圖用，全部的股票和產業）。
     都只算上市公司、只看這一天（含）以前；起日不早於規則引擎有完整 30 個營業日資料的那天（在那之前「差幾次」不準）。"""
     with get_engine().connect() as conn:
         day = pick_day(conn, parse_date(date))

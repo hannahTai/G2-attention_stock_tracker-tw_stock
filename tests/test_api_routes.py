@@ -35,6 +35,7 @@ def client(monkeypatch):
     monkeypatch.setattr(queries, "punish_history", lambda conn, stock_id, start, end: [])
     monkeypatch.setattr(queries, "price_history",
                         lambda conn, stock_id, start, end: [{"trade_date": DAY, "close_price": 31.5, "price_change": 0.5}])
+    monkeypatch.setattr(queries, "halted_days", lambda conn, stock_id, start, end: [])
     monkeypatch.setattr(queries, "announcements", lambda conn, stock_id, start, end: [dict(a) for a in ANNOUNCEMENTS])
     monkeypatch.setattr(queries, "stock_news", lambda conn, stock_id, start, end: [])
     monkeypatch.setattr(queries, "news_by_ids", lambda conn, news_ids: [])
@@ -76,11 +77,13 @@ def test_eight_digit_date_works(client):
 def test_stock_returns_everything_the_page_needs(client):
     body = client.get("/stocks/2222").json()
     assert set(body) == {"trade_date", "card", "counted_dates", "trading_days", "notice_history", "punish_history",
-                         "price_days", "prices", "price_notices", "price_punishments", "announcements", "ai_summary", "news"}
+                         "price_days", "prices", "price_halts", "price_notices", "price_punishments", "announcements", "ai_summary",
+                         "ai_summary_missing", "news"}
     assert body["counted_dates"] == {"streak3": ["2026-11-19", "2026-11-20"]}
     assert body["prices"] == [{"trade_date": "2026-11-20", "close_price": 31.5, "price_change": 0.5}]   # 走勢圖
     assert body["announcements"][0]["announce_time"] == "15:26:00"
     assert body["ai_summary"] is None and body["news"] == []   # 還沒寫摘要、沒有新聞
+    assert body["ai_summary_missing"] == "none"   # 11/20 比今天早超過 NEWS_LOOKBACK_DAYS 天：之後不會補寫
 
 
 def test_stock_price_chart_covers_90_days_but_records_only_30(client, monkeypatch):
@@ -109,7 +112,7 @@ def test_stock_ai_summary_comes_with_its_news_sources(client, monkeypatch):
     body = client.get("/stocks/2222").json()
     assert body["ai_summary"]["summary"].startswith("因累積漲幅太大")
     assert [s["title"] for s in body["ai_summary"]["sources"]] == ["健策營收創高"]
-    assert body["ai_summary"]["summarized_at"] == "2026-11-20T19:05:00"
+    assert body["ai_summary"]["summarized_at"] == "2026-11-20T19:05:00" and body["ai_summary_missing"] is None
 
 
 def test_stats_returns_everything_the_page_needs(client, monkeypatch):
@@ -147,9 +150,21 @@ def test_stats_returns_everything_the_page_needs(client, monkeypatch):
     assert client.get("/stats").json()["history_start"] == "2026-09-01"   # 規則引擎資料不滿 30 個營業日的日子不算
 
 
-def test_unknown_stock_is_404(client):
-    response = client.get("/stocks/9999")
-    assert response.status_code == 404 and "沒有 9999 的資料" in response.json()["detail"]
+def test_unknown_stock_is_404_and_says_why(client, monkeypatch):
+    """那天沒有這檔的卡片：用文字說清楚最近沒有被列注意（只追蹤最近 30 個交易日被列注意過的）；以前在名單上過的，寫最後一次是哪天。"""
+    found = {"stock_name": "吉祥全", "last_date": datetime.date(2026, 10, 13)}
+    monkeypatch.setattr(queries, "last_tracked", lambda conn, stock_id, day: found)
+    response = client.get("/stocks/2491")
+    assert response.status_code == 404
+    assert response.json()["detail"] == {
+        "message": "吉祥全 2491 最近 30 個交易日沒有被列為注意股，所以 11/20 沒有它的資料"
+                   "（這裡只追蹤最近 30 個交易日內被列為注意股的上市公司；它最後一次在追蹤名單上是 10/13）。",
+        "last_date": "2026-10-13"}
+    monkeypatch.setattr(queries, "last_tracked", lambda conn, stock_id, day: {"stock_name": None, "last_date": None})
+    assert client.get("/stocks/9999").json()["detail"] == {
+        "message": "9999 在 11/20 以前都不在追蹤名單上，所以沒有它的資料"
+                   "（這裡只追蹤最近 30 個交易日內被列為注意股的上市公司；ETF、權證這類不是上市公司的不追蹤）。",
+        "last_date": None}
 
 
 def test_unexpected_error_hides_details(client, monkeypatch):
@@ -169,3 +184,20 @@ def test_health_hides_error_details(monkeypatch):
     monkeypatch.setattr(routes, "get_engine", lambda: BrokenEngine())
     body = fastapi.testclient.TestClient(main.app).get("/health").json()
     assert body == {"status": "degraded", "database": "error"}
+
+
+def test_stock_without_summary_says_whether_it_failed(client, monkeypatch):
+    """沒有摘要：現在這一版寫了但沒通過檢查是 failed；舊版沒通過、這一版還沒寫的照日期算（太早的是 none）。"""
+    failed = {"ai_summary_failed_version": routes.PROMPT_VERSION}
+    monkeypatch.setattr(queries, "card", lambda conn, stock_id, day: {**card_of(stock_id), **failed})
+    assert client.get("/stocks/2222").json()["ai_summary_missing"] == "failed"
+    failed["ai_summary_failed_version"] = "v1"
+    assert client.get("/stocks/2222").json()["ai_summary_missing"] == "none"
+
+
+def test_stock_summary_pending_only_while_it_can_still_be_written(client, monkeypatch):
+    """還沒寫的摘要：新聞線還會補寫的日子（今天往前 NEWS_LOOKBACK_DAYS 天內）是 pending，更早的是 none。"""
+    monkeypatch.setattr(routes.date_utils, "today", lambda: DAY + datetime.timedelta(days=routes.NEWS_LOOKBACK_DAYS))
+    assert client.get("/stocks/2222").json()["ai_summary_missing"] == "pending"
+    monkeypatch.setattr(routes.date_utils, "today", lambda: DAY + datetime.timedelta(days=routes.NEWS_LOOKBACK_DAYS + 1))
+    assert client.get("/stocks/2222").json()["ai_summary_missing"] == "none"

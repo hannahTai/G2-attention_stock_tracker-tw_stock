@@ -1,13 +1,13 @@
 """把資料套進 Jinja2 範本（templates/），變成整頁的 HTML（app.py 回傳給瀏覽器）。不碰網路，可以單獨測試。
 
   home_html()      首頁（會捲動的報價牆，點一檔看重點）
-  overview_html()  總覽（卡片牆）
+  overview_html()  總覽（監控名單）
   stock_html()     個股頁
   stats_html()     統計頁
   error_html()     錯誤頁
 
 連結都是網址參數（?date=20261120&tab=one、?stock=1795&date=20261120），app.py 讀網址決定畫哪一頁。
-back_query：總覽目前的分頁、只看、搜尋（tab、only、q）寫成的查詢字串。點卡片進個股頁時帶著，個股頁的「回卡片牆」才回到同一個地方。
+back_query：總覽目前的分頁、只看、搜尋（tab、only、q）寫成的查詢字串。點卡片進個股頁時帶著，個股頁的「回監控名單」才回到同一個地方。
 """
 import datetime
 import pathlib
@@ -74,12 +74,12 @@ def notice_text(requested: datetime.date | None, day: datetime.date) -> str | No
 
 
 def view_query(params: dict, wall: bool = True) -> str:
-    """卡片牆的網址參數（date、tab、only、q）→ 查詢字串，前面固定加 view=wall（沒有 view 是首頁）；空的、預設的（tab=all）不寫。
+    """監控名單的網址參數（date、tab、only、q）→ 查詢字串，前面固定加 view=wall（沒有 view 是首頁）；空的、預設的（tab=all）不寫。
 
     >>> view_query({"date": "20261120", "tab": "all", "only": "", "q": "246"})
     'view=wall&date=20261120&q=246'
 
-    wall=False 不加 view=wall：點列進個股頁時帶著的參數（個股頁的「回卡片牆」再加回來）。
+    wall=False 不加 view=wall：點列進個股頁時帶著的參數（個股頁的「回監控名單」再加回來）。
     """
     kept = {k: v for k, v in params.items() if v and not (k == "tab" and v == "all")}
     return urllib.parse.urlencode({"view": "wall", **kept} if wall else kept)
@@ -117,8 +117,8 @@ def home_html(data: dict, dates: list[datetime.date], requested: datetime.date |
 
 def stock_html(detail: dict, requested: datetime.date | None = None, back_params: dict | None = None, embed: bool = False,
                source: str = "") -> str:
-    """個股頁。detail 是 API /stocks/{stock_id} 的回應；back_params 是從總覽帶來的 tab、only、q（「回卡片牆」用）。
-    embed：放在卡片牆的下方面板裡（?embed=1），不畫標題列、頁尾和「回卡片牆」。source：從哪裡點進來，返回連結回那裡（home＝首頁、stats＝未來幾日、history＝歷史統計，其他＝卡片牆）。"""
+    """個股頁。detail 是 API /stocks/{stock_id} 的回應；back_params 是從總覽帶來的 tab、only、q（「回監控名單」用）。
+    embed：放在監控名單的下方面板裡（?embed=1），不畫標題列、頁尾和「回監控名單」。source：從哪裡點進來，返回連結回那裡（home＝首頁、stats＝未來幾日、history＝歷史統計，其他＝監控名單）。"""
     page = views.stock_page(detail)
     if source == "home":
         back_query, back_label = urllib.parse.urlencode({"date": ymd(page["day"])}), "回首頁"
@@ -127,15 +127,16 @@ def stock_html(detail: dict, requested: datetime.date | None = None, back_params
     elif source == "history":
         back_query, back_label = urllib.parse.urlencode({"view": "stats", "date": ymd(page["day"]), "part": "history"}), "回歷史統計"
     else:
-        back_query, back_label = view_query({"date": ymd(page["day"]), **(back_params or {})}), "回卡片牆"
+        back_query, back_label = view_query({"date": ymd(page["day"]), **(back_params or {})}), "回監控名單"
     return render("stock.html", notice=notice_text(requested, page["day"]), back_query=back_query, back_label=back_label,
                   embed=embed, **page)
 
 
 def stats_html(cards: dict, stats: dict, dates: list[datetime.date], requested: datetime.date | None = None,
-               part: str = "future") -> str:
-    """統計頁。cards 是 API /cards 的回應（明日交易限制、未來出關日程用），stats 是 /stats 的回應，dates 是 /dates 的回應。"""
-    page = views.stats_page(cards["cards"], stats)
+               part: str = "future", industry: str | None = None) -> str:
+    """統計頁。cards 是 API /cards 的回應（明日交易限制、未來出關日程用），stats 是 /stats 的回應，dates 是 /dates 的回應。
+    industry：歷史統計的方塊圖點了哪個產業（views.punish_map 的 pick）。"""
+    page = views.stats_page(cards["cards"], stats, industry)
     date = ymd(page["day"])
     current = {"view": "stats", "date": date, "part": part}
 
@@ -149,7 +150,10 @@ def stats_html(cards: dict, stats: dict, dates: list[datetime.date], requested: 
                   stats_query=stats_query, **page)
 
 
-def error_html(message: str, embed: bool = False, day: datetime.date | None = None) -> str:
-    """錯誤頁：一行說明＋回卡片牆的連結（API 連不上、找不到資料、網址日期看不懂）。
-    embed：個股頁放在下方面板的 iframe 裡出錯時，不畫標題列、頁尾和「回卡片牆」（免得在面板裡又開一層網頁）。"""
-    return render("error.html", day=None, back_date=ymd(day) if day else "", message=message, embed=embed)
+def error_html(message: str, embed: bool = False, day: datetime.date | None = None,
+               retry_query: str = "", retry_day: datetime.date | None = None) -> str:
+    """錯誤頁：一行說明＋回監控名單的連結（API 連不上、找不到資料、網址日期看不懂）。
+    embed：個股頁放在下方面板的 iframe 裡出錯時，不畫標題列、頁尾和「回監控名單」（免得在面板裡又開一層網頁）。
+    retry_query、retry_day：個股頁那天沒有資料、但 retry_day 有時，多一個「看 MM/DD 的資料」連結（點了才看，面板裡也有）。"""
+    return render("error.html", day=None, back_date=ymd(day) if day else "", message=message, embed=embed,
+                  retry_query=retry_query, retry_day=retry_day)

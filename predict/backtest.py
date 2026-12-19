@@ -59,6 +59,8 @@ def run(start: datetime.date, end: datetime.date, write: bool = True) -> dict:
             print(f"{day}：跳過（{e}）")
             continue
         written = task.replace_predictions(rows, day, backfilled=True) if write else 0
+        if write:   # 那天是實際算的（沒寫）也算：參數只看以前的結果
+            task.calibrate_punish(day)
         day_rows = df[df["trade_date"] == day].set_index("stock_id")
         results.append(rows.set_index("stock_id")[["trade_date", "p_notice"]]
                        .join(day_rows[["listed_today", "label_notice"]]).reset_index())

@@ -15,7 +15,7 @@ from api import routes
 
 app = fastapi.FastAPI(
     title="注意股，還差幾步？ API",
-    description="上市注意股的處置進度：交易日、卡片牆、個股",
+    description="上市注意股的處置進度：交易日、監控名單、個股",
     version="0.1.0",
 )
 app.include_router(routes.router)

@@ -147,7 +147,7 @@ def next_punishment(closest_path: str, counted: dict, stock_days: dict[datetime.
 def current_punishment(punishments: list[tuple], day: datetime.date, future: list[datetime.date]) -> dict:
     """那天已公布、還沒出關的處置：起迄和出關（恢復正常交易）的日子。
 
-    公布當天（明天才開始）到出關當天都有值，卡片牆才分得出「處置股」「明日出關」「今日出關」。
+    公布當天（明天才開始）到出關當天都有值，監控名單才分得出「處置股」「明日出關」「今日出關」。
     """
     for announce, start, end in reversed(punishments):
         resume = next_trading_day(future, end)

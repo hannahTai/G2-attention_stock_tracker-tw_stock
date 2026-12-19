@@ -60,8 +60,9 @@ def test_links_keep_the_other_parameters():
 
 def test_back_link_returns_to_the_same_tab():
     stock = render.stock_html(stock_detail(card_of("3333")), back_params={"tab": "punish", "only": "", "q": "33"})
-    assert 'href="?view=wall&amp;date=20261120&amp;tab=punish&amp;q=33">‹ 回卡片牆' in stock
-    assert 'href="?view=wall&amp;date=20261120">‹ 回卡片牆' in render.stock_html(stock_detail(card_of("3333")))   # 直接開個股頁：回「全部」
+    assert 'href="?view=wall&amp;date=20261120&amp;tab=punish&amp;q=33">‹ 回監控名單' in stock
+    direct = render.stock_html(stock_detail(card_of("3333")))   # 直接開個股頁：回「全部」
+    assert 'href="?view=wall&amp;date=20261120">‹ 回監控名單' in direct
 
 
 def test_old_tab_links_become_filters():
@@ -289,10 +290,13 @@ def test_recent_disposition_shows_without_folding():
 
 
 def test_ai_summary_block_above_notice_log():
-    """AI 摘要在注意紀錄上面；沒有摘要（沒寫、沒通過檢查）就寫一行「今天還沒有 AI 摘要」。"""
-    page = render.stock_html(stock_detail(card_of("2222")))
+    """AI 摘要在注意紀錄上面；沒有摘要就寫原因：還沒寫（等資料到齊），或寫了沒通過檢查。"""
+    detail = stock_detail(card_of("2222"))
+    page = render.stock_html(detail)
     assert page.index("AI 摘要") < page.index("注意紀錄")
-    assert "今天還沒有 AI 摘要。" in page
+    assert "這天的 AI 摘要還沒寫好：要等當天的注意股、收盤行情、新聞和公告都抓齊才寫" in page
+    detail["ai_summary_missing"] = "failed"
+    assert "這天 AI 寫的摘要沒通過程式檢查" in render.stock_html(detail)
 
 
 def test_ai_summary_shows_text_and_sources():
@@ -302,10 +306,10 @@ def test_ai_summary_shows_text_and_sources():
                             "sources": [{"title": "訂單<增加>", "link": "https://example.com/n1", "publisher": "經濟日報",
                                          "news_date": datetime.date(2026, 11, 19)}]}
     page = render.stock_html(detail)
-    assert "今天因第一款被列注意。" in page and "今天還沒有 AI 摘要" not in page
+    assert "今天因第一款被列注意。" in page and "還沒寫好" not in page
     assert 'href="https://example.com/n1"' in page and "訂單&lt;增加&gt;" in page
-    # 寫摘要的時間不顯示（沿用的、補寫的和卡片的日子對不起來，容易誤會）
-    assert "19:05" not in page and "沿用" not in page
+    # 產生的時間（沿用前一天的也只寫時間）
+    assert "11/19 19:05 產生</p>" in page and "沿用" not in page
 
 
 def test_news_block_above_announcements():
@@ -422,9 +426,9 @@ def test_stock_hero_has_tags_bar_and_close():
 
 
 def test_embedded_stock_page_has_no_header_or_back_link():
-    """從卡片牆的下方面板打開（embed）：不畫標題列、頁尾、回卡片牆。"""
+    """從監控名單的下方面板打開（embed）：不畫標題列、頁尾、回監控名單。"""
     page = render.stock_html(stock_detail(card_of("2222")), embed=True)
-    assert 'class="topbar"' not in page and "回卡片牆" not in page and 'class="foot"' not in page
+    assert 'class="topbar"' not in page and "回監控名單" not in page and 'class="foot"' not in page
     assert 'class="topbar"' in render.stock_html(stock_detail(card_of("2222")))
 
 def test_card_shows_change_next_to_close():
@@ -455,14 +459,14 @@ def test_stats_page_has_two_tabs_drawn_one_at_a_time():
     assert 'aria-current="page"><span class="k">NEXT</span>未來幾日' in future
     assert 'aria-current="page"><span class="k">HIST</span>歷史統計' in history
     assert 'href="?view=stats&amp;date=20261120&amp;part=history" data-swap="stats-body page-nav stats-head"' in future
-    assert future.index('id="page-nav"') < future.index('id="main"')   # 分頁在標題列：卡片牆／未來幾日／歷史統計
+    assert future.index('id="page-nav"') < future.index('id="main"')   # 分頁在標題列：監控名單／未來幾日／歷史統計
 
 
 def test_stats_page_links_go_to_the_right_places():
     """明日交易限制點開列出股票、連到個股頁；歷史統計固定新制以來，沒有期間、每日／每週的切換。"""
     future = stats_page(part="future")
     tomorrow = future.split('id="tomorrow-title"')[1].split("</section>")[0]
-    assert "view=wall" not in tomorrow   # 明日交易限制點開列出股票，不跳去卡片牆
+    assert "view=wall" not in tomorrow   # 明日交易限制點開列出股票，不跳去監控名單
     assert 'href="?stock=4444&amp;date=20261120&amp;from=stats">丁公司' in tomorrow   # 即將處置：丁公司，連到個股頁
     assert "tab=leave_tomorrow" not in future   # 明日出關在出關日程的第一列，不另外一格
     assert "日</a>" not in future.split('id="release-title"')[1].split("</section>")[0]   # 出關日程沒有 2／3／5 日的切換
@@ -490,10 +494,14 @@ def test_prediction_block_lists_stocks_above_threshold_with_facts():
     notice = block
     punish = page.split('id="predict-punish-title"')[1].split("</section>")[0]
     assert "11/23</span> 週一・機率 ≥ 50% 的" in block and "11/23</span> 週一・機率 ≥ 50% 的" in punish
-    assert re.findall(r'<b class="mono">(\d+%)</b>', punish) == ["64%"]          # 聽牌的：觸發處置（第 1～8 款）的機率
-    assert re.findall(r'<b class="mono">(\d+%)</b>', notice) == ["72%", "55%"]
-    assert ('<li>近 6 個交易日 <span class="chg up mono">▲32.3%</span></li><li>成交量是前 60 日平均的 5.3 倍</li>'
-            "<li>近 10 個交易日被列注意 6 天</li>") in notice                    # 漲跌和卡片牆同一個樣子（漲紅▲）
+    assert re.findall(r'<b class="pred-pct mono">(\d+%)</b>', punish) == ["64%"]   # 聽牌的：觸發處置（第 1～8 款）的機率
+    assert re.findall(r'<b class="pred-pct mono">(\d+%)</b>', notice) == ["72%", "55%"]
+    assert '<span class="pred-bar" role="img" aria-label="乙公司 機率 55%"><i style="width: 55' in notice   # 整排寬的長條
+    # 點開是三格數字：大字在下面的 dd、說明在 dt；漲跌和監控名單同一個樣子（漲紅▲）
+    assert ('<div><dt>近 6 日漲跌</dt><dd class="mono chg up">▲32.3%</dd></div>'
+            '<div><dt>量是均量的</dt><dd class="mono">5.3 倍</dd></div>'
+            '<div><dt>近 10 日被列</dt><dd class="mono">6 天</dd></div>') in notice
+    assert '<ol class="rel-list pred pred-notice">' in notice   # 中了沒的顏色跟著區塊：注意藍、處置玫瑰
     assert '<a class="pred-name" href="?stock=2222&amp;date=20261120&amp;from=stats">乙公司' in notice
     assert "rel-stocks" not in notice                                                  # 名稱就是連結，不另外放膠囊
     assert "pred-result" not in block                                                  # 還不知道答案
@@ -509,10 +517,12 @@ def test_prediction_block_past_day_marks_results_and_empty_states():
                                        prediction_row("2222", "乙公司", 0.55, None, hit=False)]}
     page = stats_page(stats=stats, part="future")
     block = page.split('id="predict-title"')[1].split("</section>")[0]
-    assert '<span class="pred-result hit">中</span>' in block and '<span class="pred-result miss">沒中</span>' in block
+    assert '<span class="pred-result hit"><span aria-hidden="true">✓</span>中</span>' in block   # 記號＋字（讀螢幕軟體只唸字）
+    assert '<span class="pred-result miss"><span aria-hidden="true">✕</span>沒中</span>' in block
     assert "聽牌的股票，明天觸發處置的機率都不到 50%" in page.split('id="predict-punish-title"')[1].split("</section>")[0]
     none = {**stats_response(), "predictions": {"target_date": None, "notice": [], "punish": []},
-            "prediction_accuracy": {"days": 0, "flagged": 0, "hits": 0, "listed": 0, "listed_hits": 0}}
+            "prediction_accuracy": {"days": 0, "flagged": 0, "hits": 0, "listed": 0, "listed_hits": 0,
+                                   "punish_flagged": 0, "punish_hits": 0}}
     block = stats_page(stats=none, part="future").split('id="predict-title"')[1].split("</section>")[0]
     assert "這天沒有預測" in block and "成真的被列" not in block
 
@@ -536,8 +546,8 @@ def test_stats_insights_state_numbers_only():
 
 
 def test_stats_page_drops_blocks_that_do_not_help_decide():
-    """拿掉一般投資人用不到的：被處置的原因（各款）、漏斗、每天的變化；也沒有收起來的區塊。"""
-    history = stats_page().split('id="history-group"')[1]
+    """拿掉一般投資人用不到的：被處置的原因（各款）、漏斗、每天的變化；也沒有收起來的區塊（圖下「看數字」的表除外）。"""
+    history = stats_page().split('id="history-group"')[1].replace('<details class="chart-data">', "")
     for gone in ("多半因為什麼", "期間內有幾檔", "每天的變化", "<details"):
         assert gone not in history, gone
 
@@ -558,7 +568,7 @@ def test_nav_switches_between_wall_and_stats_and_keeps_the_date():
     assert 'aria-current="page"><span class="k">HIST</span>歷史統計</a>' in stats_page()
     assert 'aria-current="page"><span class="k">NEXT</span>未來幾日</a>' in stats_page(part="future")
     wall = overview()
-    assert '<a href="?view=wall&amp;date=20261120" aria-current="page"><span class="k">WALL</span>卡片牆</a>' in wall
+    assert '<a href="?view=wall&amp;date=20261120" aria-current="page"><span class="k">WATCH</span>監控名單</a>' in wall
     assert '<a href="?view=stats&amp;date=20261120"><span class="k">NEXT</span>未來幾日</a>' in wall
     assert '<a href="?view=stats&amp;part=history&amp;date=20261120"><span class="k">HIST</span>歷史統計</a>' in wall
     stock = render.stock_html(stock_detail(card_of("2222")))
@@ -580,6 +590,22 @@ def test_chart_points_show_a_tip_card_on_tap():
     assert "<title>" not in page.split("<body>")[1]   # 圖裡不用瀏覽器內建的小提示
 
 
+def table_rows(block: str, n: int = 0) -> list[list[str]]:
+    """圖下「看數字」第 n 張表格的每一列（去掉標籤的字）。"""
+    table = block.split('<details class="chart-data">')[1].split("</details>")[0]
+    return [[re.sub(r"<.*?>", "", c) for c in re.findall(r"<t[hd][^>]*>(.*?)</t[hd]>", row)]
+            for row in re.findall(r"<tr[^>]*>(.*?)</tr>", table.split("<tbody>")[n + 1].split("</tbody>")[0])]
+
+
+def test_weekly_chart_has_a_table_of_its_numbers():
+    """每週新增處置的圖下有「看數字」的表：一週一列（最近的在上面），未滿一週的註明，最後一列是平均。"""
+    block = stats_page().split('id="punish-title"')[1].split("</section>")[0]
+    rows = table_rows(block)
+    assert rows[-1] == ["08/10～08/14", "12"] and rows[-2] == ["08/17～08/21", "6"]
+    assert rows[0][0].startswith("11/16～11/20")
+    assert "<tfoot><tr><th scope=\"row\">平均（完整的週）</th><td class=\"num\">1.2</td>" in block   # 18 次 / 15 週
+
+
 def test_tabs_swap_the_section_without_reloading():
     """兩個分頁的切換：連結上有 data-swap（stats.js 只換掉那一塊），沒有 JavaScript 時照樣是一般連結。"""
     page = stats_page()
@@ -590,7 +616,7 @@ def test_tabs_swap_the_section_without_reloading():
 
 
 def test_home_page_puts_the_wall_stocks_in_its_data():
-    """首頁：報價牆的股票（卡片牆列出的那些）放在 #home-data 給 home.js；導覽列標首頁、連到卡片牆的分頁。"""
+    """首頁：報價牆的股票（監控名單列出的那些）放在 #home-data 給 home.js；導覽列標首頁、連到監控名單的分頁。"""
     page = render.home_html({"trade_date": DAY, "cards": [dict(c) for c in CARDS]}, [DAY, DAY - datetime.timedelta(days=1)])
     data = json.loads(page.split('id="home-data">')[1].split("</script>")[0])
     by_id = {s["id"]: s for s in data["stocks"]}
@@ -601,8 +627,8 @@ def test_home_page_puts_the_wall_stocks_in_its_data():
 
 
 def test_error_page_back_link_keeps_the_date():
-    assert 'href="?view=wall&amp;date=20261120">回卡片牆' in render.error_html("找不到", day=datetime.date(2026, 11, 20))
-    assert 'href="?view=wall">回卡片牆' in render.error_html("找不到")
+    assert 'href="?view=wall&amp;date=20261120">回監控名單' in render.error_html("找不到", day=datetime.date(2026, 11, 20))
+    assert 'href="?view=wall">回監控名單' in render.error_html("找不到")
 
 
 def test_stock_page_draws_the_price_chart_only_with_prices():
@@ -618,10 +644,15 @@ def test_stock_page_draws_the_price_chart_only_with_prices():
     block = block.split('class="pc pc60"')[0]   # 下面只看預設的 30 日
     assert all(f'class="level level-{k}"' in block for k in ("high", "low", "last"))   # 最高、最低、目前收盤的橫向虛線
     assert ">2日高 33</text>" in block and ">2日低 30</text>" in block   # 虛線旁的價錢（3 天裡 2 天有成交）
-    assert ">今日收盤 33</text>" in block
-    assert '<svg class="chart price"' in block and block.count('<polyline class="ln ln-price"') == 2   # 11/19 斷開
+    assert ">11/20 收盤 33</text>" in block
+    assert '<svg class="chart price"' in block and block.count('<circle class="lone"') == 2   # 11/19 斷開：前後各單獨一天，畫點
     assert block.split('<g class="pt"')[0].count('<circle class="dot-accent"') == 1 and 'class="band"' not in block   # 沒有處置：沒有紅底
     assert "11/20：收盤 33、漲跌 ▲10.00%、被列注意 第1款" in block and "11/19：收盤 沒有成交" in block
+    detail["price_halts"] = [datetime.date(2026, 11, 19)]   # 停止買賣（例如減資換發新股）：不是沒有成交
+    halted = render.stock_html(detail)
+    assert "11/19：收盤 停止買賣" in halted and '<rect class="band halt"' in halted   # 和處置期間一樣畫底色（灰）
+    assert '<i class="key-band key-halt"></i>停止買賣' in halted and "灰底是停止買賣" in halted
+    assert "chart-data" not in block   # 走勢圖下沒有「看數字」的表（每天的數字點一下就看得到）
     assert page.index("<h3>股價走勢") < page.index("<h3>離處置還差幾次")
 
 
@@ -637,7 +668,7 @@ def test_chance_block_splits_punished_and_missed():
 def mv_rows(block: str) -> list[tuple]:
     """平均漲跌的每一列：(名稱, 長條方向, 寬度, 平均, 幾次裡幾次跌)。"""
     row = (r'<span class="mv-label">(.*?)</span>\s*<span class="mv-track"[^>]*><i class="(\w+)" style="width: ([\d.]+)%"></i></span>\s*'
-           r'<span class="mv-val"><b[^>]*>(.*?)</b><span class="hb-sub">(.*?)</span>')
+           r'<span class="mv-val"><b[^>]*>(.*?)</b><span class="mv-sub">(.*?)</span>')
     return re.findall(row, block)
 
 
@@ -654,10 +685,10 @@ def test_move_block_compares_averages_with_the_market():
 
 
 def test_general_stats_below_the_three_questions():
-    """三個問題下面：其他統計（概況、處置期間和出關後的股價、最常被處置的股票、產業），都直接打開。"""
+    """三個問題下面：其他統計（概況、處置期間和出關後的股價、哪些產業和股票最常被處置），都直接打開。"""
     history = stats_page().split('id="history-group"')[1]
     order = ["one-title", "chance-title", "move-title", "punish-title", "general-title", "overview-title", "punish-move-title",
-             "top-title", "industry-title"]
+             "map-title"]
     assert [history.index(f'id="{i}"') for i in order] == sorted(history.index(f'id="{i}"') for i in order)
     facts = history.split('<ul class="tally">')[1].split("</ul>")[0]
     assert [re.sub(r"<.*?>", "", n) for n in re.findall(r'<b class="fact-n.*?</b>', facts)] == ["40 檔", "18 次", "3 次", "25%"]
@@ -669,15 +700,33 @@ def test_general_stats_below_the_three_questions():
     assert "5 天內又被處置的 1 次不算" in block
 
 
-def test_top_stocks_link_to_the_stock_page_and_industries_show_company_counts():
-    """最常被處置的股票：名稱連到個股頁（從下方拉出）、幾次、最近一次；產業：名稱、幾次、幾檔／共幾家。"""
-    history = stats_page().split('id="history-group"')[1]
-    top = history.split('id="top-title"')[1].split("</section>")[0]
-    assert '<a href="?stock=6213&amp;date=20261120&amp;from=history">聯茂<span class="code">6213</span></a>' in top
-    assert re.sub(r"<.*?>", "", top.split('<span class="hb-val">')[1].split("</li>")[0]).split() == ["3", "次最近", "11/10～11/16"]
-    industry = history.split('id="industry-title"')[1].split("</section>")[0]
-    assert re.findall(r'<span class="hb-label">(.*?)</span>', industry) == ["電子零組件業", "半導體業"]
-    assert "4 檔／共 104 家" in industry
+def test_punish_map_shows_industries_and_lists_the_picked_one():
+    """方塊圖：一格一個產業（越多越深），點了只換這一塊（data-swap），網址帶 industry；寬螢幕、手機各一張。
+    下面是點的那個產業的股票，一樣是方塊圖（格子連到個股頁，從下方拉出；說明寫幾次、最近一次）；沒有「看數字」的表。"""
+    block = stats_page().split('<section class="block" id="map-block"')[1].split("</section>")[0]
+    assert block.count('<div class="tm tm-wide"') == 2 and block.count('<div class="tm tm-narrow"') == 2   # 產業、點開的產業的股票
+    wide = block.split('<div class="tm tm-wide"')[1].split('<div class="tm tm-narrow"')[0]
+    cells = re.findall(r'<a class="tm-cell lv(\d)" href="\?(.*?)#map-title" data-swap="map-block"( aria-current="true")?', wide)
+    assert [(lv, q, bool(cur)) for lv, q, cur in cells] == [
+        ("5", "view=stats&amp;date=20261120&amp;part=history&amp;industry=28", True),
+        ("4", "view=stats&amp;date=20261120&amp;part=history&amp;industry=24", False)]
+    assert 'aria-label="電子零組件業：被處置 3 次（1 檔）"' in wide and '<span class="tm-name">電子零組件業</span>' in wide
+    assert ('電子零組件業<span class="muted">被處置 <b class="mono">3</b> 次、<b class="mono">1</b> 檔'
+            "（這個產業共 104 家上市公司）") in block
+    stocks = block.split('<h4 class="tm-pick">')[1]
+    assert stocks.count('<a class="tm-cell tm-stock lv5" href="?stock=6213&amp;date=20261120&amp;from=history"') == 2   # 寬螢幕、手機
+    assert 'aria-label="聯茂 6213（電子零組件業）：被處置 3 次，最近 11/10～11/16"' in stocks
+    assert '<span class="tm-name">聯茂</span>' in stocks
+    assert "看數字" not in block and "冠西電" not in block
+
+
+def test_punish_map_lists_the_industry_from_the_url():
+    """網址的 industry：列出那個產業的股票、那一格標成點開的。"""
+    page = render.stats_html({"cards": [dict(c) for c in CARDS]}, stats_response(), [DAY], part="history", industry="24")
+    block = page.split('<section class="block" id="map-block"')[1].split("</section>")[0]
+    stocks = block.split('<h4 class="tm-pick">')[1]
+    assert "冠西電" in stocks and "聯茂" not in stocks
+    assert re.search(r'industry=24#map-title" data-swap="map-block" aria-current="true"', block)
 
 
 def test_price_chart_includes_the_selected_day_even_if_the_calendar_lags():
@@ -687,5 +736,5 @@ def test_price_chart_includes_the_selected_day_even_if_the_calendar_lags():
     detail["prices"] = [{"trade_date": datetime.date(2026, 11, 19), "close_price": 30, "price_change": 0},
                         {"trade_date": DAY, "close_price": 33, "price_change": 3}]
     block = render.stock_html(detail).split("<h3>股價走勢")[1].split("</section>")[0]
-    assert ">今日收盤 33</text>" in block and "11/20：收盤 33" in block
+    assert ">11/20 收盤 33</text>" in block and "11/20：收盤 33" in block
 

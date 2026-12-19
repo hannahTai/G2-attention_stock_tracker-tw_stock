@@ -2,6 +2,8 @@
 
 畫面的 HTML 細節在 test_dashboard_render.py 測；這裡只確認網址參數會走到對的頁面、不會出錯、CSS 拿得到。
 """
+import datetime
+
 import fastapi.testclient
 import pytest
 
@@ -14,6 +16,9 @@ from tests.web_fixtures import CARDS, DAY, card_of, stats_response, stock_detail
 def fake_api(monkeypatch):
     def stock(stock_id, day=None):
         card = card_of(stock_id)
+        if stock_id == "2491":   # 最近沒被列注意、以前在名單上過
+            raise client.ApiError("吉祥全 2491 最近 30 個交易日沒有被列為注意股，所以 11/20 沒有它的資料（…10/13）。", 404,
+                                  datetime.date(2026, 10, 13))
         if card is None:
             raise client.ApiError(f"11/20 沒有 {stock_id} 的資料", 404)
         return stock_detail(card)
@@ -38,7 +43,7 @@ def test_pages_are_html(web):
 def test_url_parameters_pick_the_page(web):
     assert 'id="home-data"' in web.get("/").text and 'id="home-data"' in web.get("/?date=20261120").text   # 沒指定：首頁
     assert 'class="tabs"' in web.get("/?view=wall").text
-    assert 'class="tabs"' in web.get("/?tab=one").text and 'class="tabs"' in web.get("/?q=22").text   # 舊連結：有 tab、q 還是卡片牆
+    assert 'class="tabs"' in web.get("/?tab=one").text and 'class="tabs"' in web.get("/?q=22").text   # 舊連結：有 tab、q 還是監控名單
     assert 'id="home-data"' in web.get("/?view=home").text
     assert '<a class="back" href="?date=20261120">‹ 回首頁</a>' in web.get("/?stock=2222&date=20261120&from=home").text   # 從首頁點進來
     assert '<a class="back" href="?view=stats&amp;date=20261120">‹ 回未來幾日</a>' in web.get("/?stock=2222&date=20261120&from=stats").text
@@ -66,10 +71,18 @@ def test_unknown_stock_shows_error_page(web):
     assert resp.status_code == 404 and "11/20 沒有 9999 的資料" in resp.text
 
 
+def test_stock_missing_that_day_explains_and_links_to_its_last_day(web):
+    """那天沒有、以前有的股票：文字說明最近沒有被列注意；多一個「看 10/13 的資料」，點了才看（其他參數照舊）。"""
+    page = web.get("/?stock=2491&date=20261120&from=history&embed=1").text
+    assert "最近 30 個交易日沒有被列為注意股，所以 11/20 沒有它的資料" in page
+    assert '<a href="?stock=2491&amp;date=20261013&amp;from=history&amp;embed=1">看 10/13 的資料</a>' in page
+    assert "的資料</a>" not in web.get("/?stock=9999").text   # 從來沒有的：沒有連結
+
+
 def test_embedded_stock_error_has_no_header_or_back_link(web):
-    """下方面板（embed=1）裡的個股頁出錯：錯誤頁也不畫標題列、「回卡片牆」，免得在面板裡又開一層網頁。"""
+    """下方面板（embed=1）裡的個股頁出錯：錯誤頁也不畫標題列、「回監控名單」，免得在面板裡又開一層網頁。"""
     page = web.get("/?stock=9999&embed=1").text
-    assert "11/20 沒有 9999 的資料" in page and 'class="topbar"' not in page and "回卡片牆" not in page
+    assert "11/20 沒有 9999 的資料" in page and 'class="topbar"' not in page and "回監控名單" not in page
 
 
 def test_api_down_is_502(web, monkeypatch):
@@ -122,3 +135,24 @@ def test_stats_page_and_bad_params(web):
     assert web.get("/", params={"view": "stats", "part": "x"}).status_code == 400
     # 以前的期間、每日／每週參數（舊連結）不管它，照樣是新制以來、每週
     assert web.get("/", params={"view": "stats", "part": "history", "history": "60", "period": "day"}).status_code == 200
+
+
+def test_client_reads_the_missing_stock_detail(monkeypatch):
+    """API 的 404 detail 是 {message, last_date}：ApiError 拿到訊息和那天（字串的 detail 照舊）。"""
+    class Response:
+        status_code = 404
+
+        def __init__(self, detail):
+            self.detail = detail
+
+        def json(self):
+            return {"detail": self.detail}
+
+    monkeypatch.setattr(client.requests, "get", lambda *a, **k: Response({"message": "吉祥全 2491 …", "last_date": "2026-10-13"}))
+    with pytest.raises(client.ApiError) as caught:
+        client.get("/stocks/2491")
+    assert (caught.value.message, caught.value.status_code, caught.value.last_date) == ("吉祥全 2491 …", 404, datetime.date(2026, 10, 13))
+    monkeypatch.setattr(client.requests, "get", lambda *a, **k: Response("11/20 以前沒有資料"))
+    with pytest.raises(client.ApiError) as caught:
+        client.get("/cards")
+    assert (caught.value.message, caught.value.last_date) == ("11/20 以前沒有資料", None)

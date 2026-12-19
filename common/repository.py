@@ -492,7 +492,7 @@ def news_summary_done(news_id_sql: str) -> str:
 
 def list_unsummarized_news(start: datetime.date, end: datetime.date, prompt_version: str, min_text_chars: int) -> list[str]:
     """這個 prompt 版本還沒摘要的新聞（news_id）：新聞日期在區間內、有抓到網頁、全文至少 min_text_chars 字，
-    而且是區間內被關注的上市公司的新聞（stage_watched_stock：往前 30 個交易日被列注意過，和卡片牆同一批）。
+    而且是區間內被關注的上市公司的新聞（stage_watched_stock：往前 30 個交易日被列注意過，和監控名單同一批）。
     其他公司的新聞（例如一次抓全部上市公司的回補）不摘要。問 LLM 失敗太多次的也不排；
     網頁打不開、全文太短的，任務記一列「跳過」（ai/task.py 的 skip_news），1 天後才再排（見 news_summary_done）。"""
     rows = query_rows(
@@ -682,7 +682,7 @@ def card_summary_is_current(stock_sql: str, day_sql: str) -> str:
 
 def list_unsummarized_cards(start: datetime.date, end: datetime.date, prompt_version: str) -> list[tuple[str, datetime.date]]:
     """區間內每個交易日要寫卡片 AI 摘要的上市公司，這一版還沒寫的（或寫完以後又出現新公告的）：(證券代號, 日期)。
-    和卡片牆同一批股票（stage_watched_stock：往前 30 個交易日被列注意過），只讀 stage。
+    和監控名單同一批股票（stage_watched_stock：往前 30 個交易日被列注意過），只讀 stage。
     要的資料都到了才寫（不然會寫錯；寫錯的只有之後又出現新公告才會重寫，所以不能靠重寫補）：
     - 那天的注意股、處置股、收盤行情都整理好（stage_notice_day、stage_punish_day、stage_stock_price 有那天）：
       不然會把今天被列的寫成「今天沒被列注意」、漏掉處置或今天的漲跌。股價線和新聞線可能同時跑，所以三個都要看。
@@ -722,7 +722,7 @@ def list_unsummarized_cards(start: datetime.date, end: datetime.date, prompt_ver
 def card_facts(stock_id: str, day: datetime.date) -> dict | None:
     """卡片 AI 摘要那天要的事實（只讀 stage）：名稱、今天有沒有被列注意、款次（例如 "1,13"）和官方寫的情況、
     漲跌幅（%，和參考價比）、處置中的期間；今天沒被列注意的，加上最近一次被列注意（last_notice：日期、款次、那天官方寫的情況）。
-    不是卡片牆上的股票（那天不在 stage_watched_stock）回傳 None。"""
+    不是監控名單上的股票（那天不在 stage_watched_stock）回傳 None。"""
     params = {"stock_id": stock_id, "day": day}
     facts = query_rows(
         "SELECT CAST(:day AS DATE) AS trade_date, CAST(:stock_id AS VARCHAR) AS stock_id, ws.stock_id IS NOT NULL AS watched, "

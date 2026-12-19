@@ -29,6 +29,7 @@ STAGE_KEYS = {
     "stage_punish_watchlist": ["data_date", "stock_id"],
     "stage_trading_day": ["trade_date"],
     "stage_stock_price": ["trade_date", "stock_id"],
+    "stage_stock_untraded": ["trade_date", "stock_id"],
     "stage_holiday": ["holiday_date"],
     "stage_company": ["company_id"],
     "stage_announcement": ["company_id", "enter_date", "serial_number"],
@@ -199,9 +200,9 @@ def stock_price_to_frame(raw: dict) -> pd.DataFrame:
     return twse_rows_to_frame({"body": client.stock_price_table(raw["body"]) or {}}, STOCK_PRICE_FIELDS, "每日收盤行情")
 
 
-def clean_stock_price(df: pd.DataFrame, day: datetime.date) -> pd.DataFrame:
-    """→ stage_stock_price。回應的列沒有日期欄，用查詢的那天。那天沒成交（收盤價「--」）的不放。"""
-    prices = pd.DataFrame({
+def stock_price_rows(df: pd.DataFrame, day: datetime.date) -> pd.DataFrame:
+    """收盤行情的每一列（含沒成交的，close_price 是 NaN）。回應的列沒有日期欄，用查詢的那天。"""
+    return pd.DataFrame({
         "trade_date": [day] * len(df),
         "stock_id": df["證券代號"].str.strip(),
         "stock_name": df["證券名稱"].str.strip(),
@@ -212,7 +213,24 @@ def clean_stock_price(df: pd.DataFrame, day: datetime.date) -> pd.DataFrame:
         "price_change": signed_change(df["漲跌(+/-)"], df["漲跌價差"]),
         "volume_shares": to_number(df["成交股數"]).astype("Int64"),
     })
-    return prices[prices["close_price"].notna()].reset_index(drop=True)
+
+
+def split_stock_price(rows: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """stock_price_rows 的結果分成兩張：stage_stock_price（有成交的）、stage_stock_untraded（有列、沒成交的：收盤價「--」）。
+    收盤行情根本沒列的是停止買賣（例如減資換發新股），兩張表都不會有。"""
+    traded = rows["close_price"].notna()
+    untraded = rows.loc[~traded, ["trade_date", "stock_id", "stock_name"]]
+    return rows[traded].reset_index(drop=True), untraded.reset_index(drop=True)
+
+
+def clean_stock_price(df: pd.DataFrame, day: datetime.date) -> pd.DataFrame:
+    """→ stage_stock_price：有成交的列（沒成交的收盤價「--」不放）。"""
+    return split_stock_price(stock_price_rows(df, day))[0]
+
+
+def untraded_stocks(df: pd.DataFrame, day: datetime.date) -> pd.DataFrame:
+    """→ stage_stock_untraded：收盤行情裡有列、那天沒成交的。"""
+    return split_stock_price(stock_price_rows(df, day))[1]
 
 
 # ---------- 開休市日期 → stage_holiday ----------

@@ -52,7 +52,7 @@ SECTIONS = [
     ("soon", "即將處置", "已達處置標準，處置還沒開始"),
     ("one", "聽牌", "下一個交易日再被列注意就處置"),
     ("two", "差 2 次", "再被列注意 2 次就處置"),
-    ("today", "當日被列", "這個交易日被列注意，離處置還差 3 次"),
+    ("today", "當日被列", "這個交易日被列注意，離處置至少還差 3 次"),
     ("cooling", "冷卻中", "最近 30 個交易日被列過，之後沒再累積；滿 30 個交易日沒再被列就移出名單"),
 ]
 
@@ -83,7 +83,7 @@ FILTERS = [
 ]
 FILTER_KEYS = [key for key, _ in FILTERS]
 
-UNCOUNTED_TODAY_TEXT = "・今天被列的款不算次數"   # 進度條說明後面的附註（卡片牆、個股頁、首頁小卡共用）
+UNCOUNTED_TODAY_TEXT = "・今天被列的款不算次數"   # 進度條說明後面的附註（監控名單、個股頁、首頁小卡共用）
 
 # 公開資訊的類別標籤分 5 種顏色，看顏色就知道是哪一類公告（條款意思見 schema/stage.sql 的 stage_announcement_clause）。
 # 只看條款分「事件種類」，不判斷利多利空。沒列在這裡的（第51款其他重大事項等）是 other，灰色
@@ -175,12 +175,27 @@ def news_item(news: dict) -> dict:
             "also": "、".join(news.get("also_reported_by") or [])}
 
 
+# 沒有卡片 AI 摘要的原因（API 的 ai_summary_missing）→ 網頁上的說明
+AI_MISSING = {
+    "failed": "這天 AI 寫的摘要沒通過程式檢查（太長、數字和資料對不上，或引用的新聞不是這次給的），為了不放錯的內容，先不顯示。",
+    "pending": "這天的 AI 摘要還沒寫好：要等當天的注意股、收盤行情、新聞和公告都抓齊才寫（通常晚上 6 點半以後）；"
+               "資料還沒到齊的，每天 8、11、14、17、20、23 點會再試。",
+    "none": "這天沒有 AI 摘要（AI 摘要開始以前的日子，或當時資料一直沒到齊），之後也不會補寫。",
+}
+
+
 def ai_summary_box(ai_summary: dict | None) -> dict | None:
-    """API 的卡片 AI 摘要 → 網頁的框：摘要全文、第三句用到的新聞（標題連結、媒體、日期）。沒有摘要就是 None。
-    寫的時間不顯示：沿用前幾天的、換新版 prompt 時補寫的，時間和卡片的日子對不起來，容易看成是哪天的摘要。"""
+    """API 的卡片 AI 摘要 → 網頁的框：摘要全文、第三句用到的新聞（標題連結、媒體、日期）、產生的時間。沒有摘要就是 None。
+    made：「12/18 19:22 產生」（summarized_at；沿用前一天的也只寫時間）。
+
+    >>> ai_summary_box({"summary": "甲", "summarized_at": "2026-12-18T19:22:19", "reused": True})["made"]
+    '12/18 19:22 產生'
+    """
     if not ai_summary:
         return None
-    return {"summary": ai_summary["summary"], "sources": [news_item(s) for s in ai_summary.get("sources") or []]}
+    at = ai_summary.get("summarized_at")
+    made = f"{datetime.datetime.fromisoformat(at):%m/%d %H:%M} 產生" if at else ""
+    return {"summary": ai_summary["summary"], "sources": [news_item(s) for s in ai_summary.get("sources") or []], "made": made}
 
 
 def change(pct: decimal.Decimal | float | None) -> dict | None:
@@ -558,7 +573,7 @@ def wall_card(card: dict) -> dict:
 
 
 def more_facts(card: dict) -> list[tuple[str, str]]:
-    """首頁小卡多放的資訊列（卡片牆一列放不下的）：處置中的處置期間、原因、出關後還差幾次。
+    """首頁小卡多放的資訊列（監控名單一列放不下的）：處置中的處置期間、原因、出關後還差幾次。
 
     >>> more_facts({"trade_date": datetime.date(2026, 11, 30), "period_start": datetime.date(2026, 11, 24),
     ...             "period_end": datetime.date(2026, 11, 30), "resume_date": datetime.date(2026, 12, 1),
@@ -919,12 +934,13 @@ def price_ranges(detail: dict, day: datetime.date) -> list[dict]:
     listed = {n["trade_date"]: n["clauses"] for n in detail.get("price_notices") or []}
     periods = [(p["period_start"], p["period_end"]) for p in detail.get("price_punishments") or []]
     calendar = detail.get("price_days") or []
+    halted = frozenset(detail.get("price_halts") or [])   # 停止買賣的日子：說明寫「停止買賣」，不是「沒有成交」
     result = []
     for count in PRICE_RANGES:
         shown = calendar[-count:]
         first = shown[0] if shown else min(closes)
         axis = sorted(set(shown) | {d for d in closes if d >= first})
-        chart = charts.price_chart(axis, {d: closes[d] for d in axis if d in closes}, listed, periods)
+        chart = charts.price_chart(axis, {d: closes[d] for d in axis if d in closes}, listed, periods, halted=halted)
         if chart:
             result.append({"days": count, "chart": chart})
     return result
@@ -969,6 +985,7 @@ def stock_page(detail: dict) -> dict:
         "card": row,
         "wall": wall_card(row),
         "ai_summary": ai_summary_box(detail.get("ai_summary")),   # 卡片 AI 摘要；還沒寫、沒通過檢查的是 None（網頁顯示說明）
+        "ai_missing": AI_MISSING.get(detail.get("ai_summary_missing") or "pending"),
         "news": news,
         # 公開資訊
         "announcement_total": len(detail["announcements"]),
@@ -1008,10 +1025,10 @@ INDUSTRY_NAMES = {
 
 
 def tomorrow_limits(cards: list[dict], next_day: datetime.date | None) -> list[dict]:
-    """明日交易限制：處置中、即將處置、聽牌，名稱、顏色、順序和卡片牆的分頁一樣。
+    """明日交易限制：處置中、即將處置、聽牌，名稱、顏色、順序和監控名單的分頁一樣。
     樣子和「未來出關日程」一樣：一類一列（長條＋檔數），點開列出是哪幾檔（stocks，照代號排）；width 是長條佔最長那根的百分比。
     數字：處置中＝明日仍在處置（不含明日才開始的）；即將處置＝明日開始處置；
-    聽牌＝明日再被列注意 1 次就處置（卡片牆「聽牌」分頁那些）。
+    聽牌＝明日再被列注意 1 次就處置（監控名單「聽牌」分頁那些）。
     明日出關不放這裡：「未來出關日程」的第一列就是明日。
     「即將處置」分頁還有今天剛達標、明天才公布的（後天才開始），所以分頁裡的檔數可能比這格多。
 
@@ -1067,23 +1084,21 @@ def release_rows(cards: list[dict], days: list[datetime.date]) -> list[dict]:
 
 
 def prediction_facts(row: dict) -> list[dict]:
-    """點開一檔預測時看的數字（都是已經發生的事實，不是模型的權重）：近 6 日漲幅、成交量是 60 日均量幾倍、近 10 天被列幾天。
-    每一句 text；漲跌幅另外放 chg（text、tone），和卡片牆、個股頁的漲跌同一個樣子（漲紅▲、跌綠▼）。
+    """點開一檔預測時看的數字（都是已經發生的事實，不是模型的權重）：近 6 日漲跌、成交量是 60 日均量幾倍、近 10 天被列幾天。
+    一個數字一格：value 大字、label 在下面說明；漲跌的 tone（up／down）和監控名單、個股頁同一個樣子（漲紅▲、跌綠▼）。
 
     >>> facts = prediction_facts({"ret6": -3.25, "volume_ratio60": 5.31, "notices10": 6})
-    >>> [(f["text"], f["chg"]) for f in facts]   # doctest: +NORMALIZE_WHITESPACE
-    [('近 6 個交易日', {'text': '▼3.2%', 'tone': 'down'}), ('成交量是前 60 日平均的 5.3 倍', None),
-     ('近 10 個交易日被列注意 6 天', None)]
-    >>> [f["text"] for f in prediction_facts({"ret6": None, "volume_ratio60": None, "notices10": 0})]
-    ['近 10 個交易日沒被列注意']
+    >>> [(f["value"], f["label"], f["tone"]) for f in facts]   # doctest: +NORMALIZE_WHITESPACE
+    [('▼3.2%', '近 6 日漲跌', 'down'), ('5.3 倍', '量是均量的', ''), ('6 天', '近 10 日被列', '')]
+    >>> [f["value"] for f in prediction_facts({"ret6": None, "volume_ratio60": None, "notices10": 0})]
+    ['0 天']
     """
     facts = []
     if row.get("ret6") is not None:
-        facts.append({"text": "近 6 個交易日", "chg": {"text": charts.pct_text(row["ret6"], 1), "tone": charts.tone(row["ret6"])}})
+        facts.append({"value": charts.pct_text(row["ret6"], 1), "label": "近 6 日漲跌", "tone": charts.tone(row["ret6"])})
     if row.get("volume_ratio60") is not None:
-        facts.append({"text": f"成交量是前 60 日平均的 {row['volume_ratio60']:.1f} 倍", "chg": None})
-    n = row.get("notices10") or 0
-    facts.append({"text": f"近 10 個交易日被列注意 {n} 天" if n else "近 10 個交易日沒被列注意", "chg": None})
+        facts.append({"value": f"{row['volume_ratio60']:.1f} 倍", "label": "量是均量的", "tone": ""})
+    facts.append({"value": f"{row.get('notices10') or 0} 天", "label": "近 10 日被列", "tone": ""})
     return facts
 
 
@@ -1103,13 +1118,14 @@ def prediction_rows(rows: list[dict], key: str, hit_key: str) -> list[dict]:
 def prediction_block(stats: dict) -> dict:
     """統計頁「未來幾日」的預測：這天收盤後預測下一個交易日（target_date，沒有預測為 None）；
     notice 明天可能被列注意、punish 聽牌的明天可能觸發處置（機率都 ≥ threshold）；
-    accuracy：近 30 個交易日預測的準確率（機率 ≥ 門檻的幾檔、幾成真的被列；基準：被列的隔天再被列幾成），還沒有答案為 None。
+    accuracy：近 30 個交易日預測的準確率（機率 ≥ 門檻的幾檔、幾成真的被列；基準：被列的隔天再被列幾成），還沒有答案為 None；
+    punish_accuracy：同一段聽牌股觸發處置的（機率 ≥ 門檻的幾檔、其中幾檔真的觸發；檔數少，寫檔數不寫幾成），沒有為 None。
 
     >>> b = prediction_block({"predict_threshold": 0.5, "predictions": {"target_date": datetime.date(2026, 12, 18),
     ...     "notice": [], "punish": []}, "prediction_accuracy": {"days": 29, "flagged": 190, "hits": 108,
-    ...     "listed": 600, "listed_hits": 241}})
-    >>> b["threshold"], b["weekday"], b["accuracy"]
-    (50, '五', {'days': 29, 'flagged': 190, 'tenths': 6, 'baseline_tenths': 4})
+    ...     "listed": 600, "listed_hits": 241, "punish_flagged": 9, "punish_hits": 6}})
+    >>> b["threshold"], b["weekday"], b["accuracy"], b["punish_accuracy"]
+    (50, '五', {'days': 29, 'flagged': 190, 'tenths': 6, 'baseline_tenths': 4}, {'days': 29, 'flagged': 9, 'hits': 6})
     """
     pred, acc = stats["predictions"], stats["prediction_accuracy"]
     target, flagged = pred["target_date"], acc["flagged"]
@@ -1121,6 +1137,8 @@ def prediction_block(stats: dict) -> dict:
         "punish": prediction_rows(pred["punish"], "p_punish", "punish_hit"),
         "accuracy": {"days": acc["days"], "flagged": flagged, "tenths": tenths(acc["hits"], flagged),
                      "baseline_tenths": tenths(acc["listed_hits"], acc["listed"])} if flagged else None,
+        "punish_accuracy": {"days": acc["days"], "flagged": acc["punish_flagged"], "hits": acc["punish_hits"]}
+                           if acc.get("punish_flagged") else None,
     }
 
 
@@ -1225,7 +1243,7 @@ def return_summary(values: list[float]) -> dict | None:
 
 
 def scale_bars(summaries: dict) -> dict:
-    """同一張圖的幾條平均漲跌長條（以 0 為中線）：width＝長條佔整條的百分比，最長那根佔滿半邊（50）。沒有資料的（None）留著。
+    """幾條平均漲跌長條（以 0 為中線）：width＝長條佔整條的百分比，最長那根佔滿半邊（50）。沒有資料的（None）留著。
 
     >>> bars = scale_bars({"a": {"avg": -2.0}, "b": {"avg": 1.0}, "c": None})
     >>> bars["a"]["width"], bars["b"]["width"], bars["c"]
@@ -1234,6 +1252,21 @@ def scale_bars(summaries: dict) -> dict:
     have = {k: s for k, s in summaries.items() if s}
     widths = dict(zip(have, bar_widths([s["avg"] for s in have.values()], full=50), strict=True))
     return {k: s and {**s, "width": widths[k]} for k, s in summaries.items()}
+
+
+MOVE_BARS = ("punished", "missed", "taiex")                            # after_moves 的長條
+PUNISH_BARS = ("during", "during_taiex", "after", "after_taiex")       # punish_moves 的長條
+
+
+def same_scale(*groups: tuple[dict, tuple[str, ...]]) -> list[dict]:
+    """同一頁的幾塊平均漲跌長條用同一把尺（scale_bars 一起算）：▲3% 在哪一塊都一樣長。groups：(那一塊, 長條的 key)。
+
+    >>> a, b = same_scale(({"x": {"avg": 2.0}}, ("x",)), ({"y": {"avg": -4.0}, "z": None}, ("y", "z")))
+    >>> a["x"]["width"], b["y"]["width"], b["z"]
+    (25.0, 50.0, None)
+    """
+    bars = scale_bars({(i, k): g[k] for i, (g, keys) in enumerate(groups) for k in keys})
+    return [{**g, **{k: bars[(i, k)] for k in keys}} for i, (g, keys) in enumerate(groups)]
 
 
 def gap_text(a: dict | None, b: dict | None, other: str) -> str | None:
@@ -1260,7 +1293,7 @@ def summarize(rows: list[dict], a: str, b: str) -> dict | None:
 def after_moves(episodes: list[dict]) -> dict:
     """聽牌之後股價怎麼走：聽牌第一天的收盤 → 之後第 after_days 個交易日的收盤（還沒到的不算），
     punished 後來被處置的、missed 沒被處置的、taiex 後來被處置的那幾段、同兩天的加權指數（和 punished 比同一段時間），
-    各一條長條（scale_bars）；
+    各一條長條（寬度由 same_scale 和處置期間的一起算）；
     versus_missed：後來被處置的和沒被處置的比（gap_text）。
 
     >>> moves = after_moves([
@@ -1272,9 +1305,9 @@ def after_moves(episodes: list[dict]) -> dict:
     """
     done = [e for e in episodes if e.get("close10") is not None]
     punished = [e for e in done if e["punished"]]
-    bars = scale_bars({"punished": summarize(punished, "first_close", "close10"),
-                       "missed": summarize([e for e in done if not e["punished"]], "first_close", "close10"),
-                       "taiex": summarize(punished, "first_taiex", "taiex10")})
+    bars = {"punished": summarize(punished, "first_close", "close10"),
+            "missed": summarize([e for e in done if not e["punished"]], "first_close", "close10"),
+            "taiex": summarize(punished, "first_taiex", "taiex10")}
     missed = bars["missed"]
     return {**bars, "versus_missed": gap_text(bars["punished"], missed, f"沒被處置的（{missed['word']}）" if missed else "")}
 
@@ -1282,7 +1315,7 @@ def after_moves(episodes: list[dict]) -> dict:
 def punish_moves(rows: list[dict]) -> dict:
     """處置期間和出關後的股價（一次處置一列，API /stats 的 punish_returns）：
     during＝處置前一天 → 處置最後一天的收盤，after＝出關後 5 個交易日；during_taiex、after_taiex 同一段時間的加權指數；
-    四條一起比長短（scale_bars）。versus_during、versus_after：和大盤比（gap_text）；
+    四條長條（寬度由 same_scale 和聽牌之後的一起算）。versus_during、versus_after：和大盤比（gap_text）；
     excluded：出關後 5 天內又被處置、不算進出關後的有幾次。
 
     >>> m = punish_moves([
@@ -1292,10 +1325,10 @@ def punish_moves(rows: list[dict]) -> dict:
     >>> m["during"]["text"], m["during"]["n"], m["after"]["text"], m["during_taiex"]["text"], m["excluded"]
     ('▼8.5%', 2, '▲10.0%', '▲2.0%', 1)
     """
-    bars = scale_bars({"during": summarize(rows, "before_close", "end_close"),
-                       "during_taiex": summarize(rows, "before_taiex", "end_taiex"),
-                       "after": summarize(rows, "end_close", "after5_close"),
-                       "after_taiex": summarize(rows, "end_taiex", "after5_taiex")})
+    bars = {"during": summarize(rows, "before_close", "end_close"),
+            "during_taiex": summarize(rows, "before_taiex", "end_taiex"),
+            "after": summarize(rows, "end_close", "after5_close"),
+            "after_taiex": summarize(rows, "end_taiex", "after5_taiex")}
     return {**bars, "versus_during": gap_text(bars["during"], bars["during_taiex"], "大盤"),
             "versus_after": gap_text(bars["after"], bars["after_taiex"], "大盤"),
             "excluded": sum(1 for r in rows if r.get("next_within5"))}
@@ -1310,24 +1343,80 @@ def history_totals(totals: dict) -> dict:
     return {**totals, "listed_rate": percent(totals["listed_punished"], totals["listed_stocks"])}
 
 
-def top_rows(rows: list[dict]) -> list[dict]:
-    """最常被處置的股票：一檔一列，width 是長條佔最多那檔的百分比。
+MAP_INDUSTRIES = 8   # 方塊圖：被處置最多的幾個產業各一格，其他的併成「其他產業」一格
+MAP_LEVELS = 5       # 格子的顏色深淺分幾級（次數越多越深）
+OTHERS = "others"    # 「其他產業」那一格的 key
+# 方塊圖兩種版面（寬、窄）各算一次，網頁照框的寬度選一個（style.css 的 .tm-box）：框寬 ≥ 720px 用寬的，否則用窄的（最寬 460px）。
+# MAP_WIDE_MIN、MAP_NARROW_MIN 是最窄會顯示成幾 px（窄的：320px 寬的手機扣掉左右留白），照這個算格子寫不寫得下
+MAP_WIDE_MIN = 720
+MAP_NARROW_MIN = 260
 
-    >>> [r["width"] for r in top_rows([{"count": 4}, {"count": 2}])]
-    [100.0, 50.0]
+
+def industry_name(code: str | None) -> str:
+    """產業別代碼 → 名稱（INDUSTRY_NAMES，沒列到的寫「產業 NN」；沒有代碼的寫「產業不明」）。
+
+    >>> industry_name("24"), industry_name("99"), industry_name(None)
+    ('半導體業', '產業 99', '產業不明')
     """
-    return [{**r, "width": w} for r, w in zip(rows, bar_widths([r["count"] for r in rows]), strict=True)]
+    if not code:
+        return "產業不明"
+    return INDUSTRY_NAMES.get(code, f"產業 {code}")
 
 
-def industry_rows(rows: list[dict]) -> list[dict]:
-    """各產業被處置幾次：name 產業名稱（INDUSTRY_NAMES，沒列到的寫「產業 NN」），width 是長條佔最多那個的百分比。
+def punish_map(stocks: list[dict], industries: list[dict], pick: str | None = None) -> dict | None:
+    """哪些產業最常被處置（方塊圖），點一個產業看是哪些股票。
+    stocks 是每檔被處置幾次（API 的 top_punished），industries 是各產業（punish_by_industry，次數多的在前）。
+    被處置最多的 MAP_INDUSTRIES 個產業各一格，其他的併成一格（key OTHERS）；level 1～MAP_LEVELS 是顏色深淺（其他產業 0：灰色）。
+    wide、narrow：寬螢幕、手機的方塊圖（charts.treemap）。selected：點的那一格（pick 是產業代碼或 OTHERS；沒點或看不懂的是最多的那個），
+    rows 是那一格的股票（照次數排），也畫成方塊圖（selected 的 wide、narrow）；股票的深淺和所有產業的股票一起比（最多的那檔最深）。
+    沒有處置時為 None。
 
-    >>> [(r["name"], r["width"]) for r in industry_rows([{"industry_code": "24", "punishments": 4},
-    ...                                                   {"industry_code": "99", "punishments": 1}])]
-    [('半導體業', 100.0), ('產業 99', 25.0)]
+    >>> m = punish_map([{"stock_id": "1", "stock_name": "甲", "industry_code": "24", "count": 3},
+    ...                 {"stock_id": "2", "stock_name": "乙", "industry_code": "99", "count": 1}],
+    ...                [{"industry_code": "24", "punishments": 3, "stocks": 1, "companies": 5},
+    ...                 {"industry_code": "99", "punishments": 1, "stocks": 1, "companies": 2}])
+    >>> [(g["name"], g["count"], g["level"]) for g in m["groups"]], m["selected"]["key"], [r["level"] for r in m["selected"]["rows"]]
+    ([('半導體業', 3, 5), ('產業 99', 1, 2)], '24', [5])
+    >>> [c["label"] for c in m["selected"]["wide"]["cells"]]
+    ['甲']
+    >>> punish_map(m["groups"][0]["rows"], [], pick="99") is not None, punish_map([], []) is None
+    (True, True)
     """
-    return [{**r, "name": INDUSTRY_NAMES.get(r["industry_code"], f"產業 {r['industry_code']}"), "width": w}
-            for r, w in zip(rows, bar_widths([r["punishments"] for r in rows]), strict=True)]
+    if not stocks:
+        return None
+    info = {r["industry_code"]: r for r in industries}
+    by_code: dict = {}
+    for s in stocks:
+        code = s.get("industry_code")
+        by_code.setdefault(code, []).append({**s, "industry": industry_name(code), "label": s.get("stock_name") or s["stock_id"]})
+    order = list(info)
+    # 沒有產業別的（例如公司資料裡已經沒有的）不自成一格，併進「其他」：網址的 industry 參數也對不到它
+    codes = sorted((c for c in by_code if c), key=lambda c: (-sum(i["count"] for i in by_code[c]),
+                                                             order.index(c) if c in order else len(order)))
+    groups = [{"key": c, "name": industry_name(c), "rows": by_code[c], "companies": info.get(c, {}).get("companies")}
+              for c in codes[:MAP_INDUSTRIES]]
+    rest = codes[MAP_INDUSTRIES:] + [c for c in by_code if not c]
+    if rest:
+        rows = sorted((i for c in rest for i in by_code[c]), key=lambda i: -i["count"])   # sorted 穩定：次數一樣的照原本的順序
+        name = f"其他 {len([c for c in rest if c])} 個產業" if any(rest) else "其他"
+        groups.append({"key": OTHERS, "name": name, "rows": rows, "companies": None})
+    def level(count: int, top: int) -> int:   # 深淺：無條件進位，最多的是最深的一級
+        return max(1, -(-count * MAP_LEVELS // top))
+
+    top = max((sum(i["count"] for i in g["rows"]) for g in groups if g["key"] != OTHERS), default=1)   # 單一產業最多的（不看其他）
+    top_stock = max(s["count"] for s in stocks)
+    for g in groups:
+        g["count"] = sum(i["count"] for i in g["rows"])
+        g["stocks"] = len(g["rows"])
+        g["label"] = g["name"]
+        g["level"] = 0 if g["key"] == OTHERS else level(g["count"], top)
+        g["rows"] = [{**r, "level": level(r["count"], top_stock)} for r in g["rows"]]
+    selected = next((g for g in groups if g["key"] == pick), groups[0])
+    selected = {**selected, "wide": charts.treemap(selected["rows"], 1000, 300, MAP_WIDE_MIN),
+                "narrow": charts.treemap(selected["rows"], 340, 380, MAP_NARROW_MIN)}
+    return {"groups": groups, "wide": charts.treemap(groups, 1000, 340, MAP_WIDE_MIN),
+            "narrow": charts.treemap(groups, 340, 420, MAP_NARROW_MIN),
+            "selected": selected, "levels": MAP_LEVELS}
 
 
 def week_compare(now: int, avg: float | None, done: bool) -> str | None:
@@ -1347,13 +1436,13 @@ def week_compare(now: int, avg: float | None, done: bool) -> str | None:
     return "少" if avg - now >= 0.5 else "差不多"
 
 
-def stats_page(cards: list[dict], stats: dict) -> dict:
+def stats_page(cards: list[dict], stats: dict, industry: str | None = None) -> dict:
     """統計頁要的全部東西。cards 是 API /cards 的 cards，stats 是 /stats 的回應（日期已換回 date）。
 
     兩組：「明日與未來幾日」（明天交易限制、未來 RELEASE_DAYS 個交易日哪天出關）和「歷史統計」（8/10 新制以來，由 API 算好起日）。
     歷史統計給一般投資人看：先回答三個問題，每個都附比較的對象——聽牌之後會不會被處置、
     聽牌之後股價怎麼走（後來被處置的、沒被處置的、同期大盤）、最近處置股多不多（本週和平均每週比）；
-    下面是一般的統計：概況、處置期間和出關後的股價、最常被處置的股票、各產業被處置幾次。
+    下面是一般的統計：概況、處置期間和出關後的股價、哪些產業最常被處置（方塊圖；industry：點了哪個產業，列出那個產業的股票）。
     漲跌都寫平均＋10 次裡約幾次下跌。只陳述過去的數字和次數，不推論以後會怎樣。
     """
     day = stats["trade_date"]
@@ -1371,6 +1460,8 @@ def stats_page(cards: list[dict], stats: dict) -> dict:
     punish_now = by_week.get(this_week, 0)
     punish_avg = average(counts[first:complete])
     week_done = this_week not in weeks or weeks.index(this_week) < complete
+    # 聽牌之後、處置期間和出關後的長條用同一把尺：兩塊的 ▲3% 一樣長
+    moves, moved = same_scale((after_moves(stats["episodes"]), MOVE_BARS), (punish_moves(stats["punish_returns"]), PUNISH_BARS))
     return {
         "day": day,
         "history_start": start,
@@ -1384,14 +1475,13 @@ def stats_page(cards: list[dict], stats: dict) -> dict:
         # 歷史統計：三個問題
         "one": chance(stats["episodes"]),
         "after_days": stats["after_days"],
-        "moves": after_moves(stats["episodes"]),
+        "moves": moves,
         "punish_chart": charts.column_chart(weeks, counts, complete=complete, first=first),
         "punish_now": punish_now,
         "punish_avg": punish_avg,
         "punish_compare": week_compare(punish_now, punish_avg, week_done),
         # 歷史統計：一般的統計
         "totals": history_totals(stats["totals"]),
-        "punish_moves": punish_moves(stats["punish_returns"]),
-        "top_stocks": top_rows(stats["top_punished"]),
-        "industries": industry_rows(stats["industries"]),
+        "punish_moves": moved,
+        "punish_map": punish_map(stats["top_punished"], stats["industries"], industry),
     }

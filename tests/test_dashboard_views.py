@@ -164,8 +164,35 @@ def test_stats_general_numbers():
     assert (pm["during"]["text"], pm["during"]["n"], pm["during"]["down"]) == ("▲5.0%", 3, 1)
     assert (pm["during_taiex"]["text"], pm["after"]["text"], pm["after"]["n"], pm["after_taiex"]["text"]) == ("▲2.0%", "▲2.5%", 2, "▼1.0%")
     assert (pm["versus_during"], pm["versus_after"], pm["excluded"]) == ("比大盤多漲約 3.0 個百分點", "比大盤多漲約 3.5 個百分點", 1)
-    assert [(s["stock_name"], s["width"]) for s in page["top_stocks"]] == [("聯茂", 100.0), ("冠西電", 66.7)]
-    assert [(r["name"], r["width"]) for r in page["industries"]] == [("電子零組件業", 100.0), ("半導體業", 50.0)]
+    # 和聽牌之後的長條同一把尺（最長的是聽牌之後被處置的 ▼15%）：▲5% 佔三分之一個半邊
+    assert [pm[k]["width"] for k in ("during", "during_taiex", "after", "after_taiex")] == [16.7, 6.7, 8.3, 3.3]
+    pmap = page["punish_map"]
+    assert [(g["key"], g["name"], g["count"], g["level"]) for g in pmap["groups"]] == [
+        ("28", "電子零組件業", 3, 5), ("24", "半導體業", 2, 4)]
+    assert pmap["selected"]["key"] == "28" and [r["stock_name"] for r in pmap["selected"]["rows"]] == ["聯茂"]   # 沒點：最多的那個
+    assert pmap["selected"]["companies"] == 104
+    assert pmap["wide"]["cells"][0]["box"]["width"] == 60.0   # 寬螢幕：左右切，3：2
+    picked = views.stats_page([dict(c) for c in CARDS], stats_response(), industry="24")["punish_map"]["selected"]
+    assert picked["name"] == "半導體業" and [r["stock_name"] for r in picked["rows"]] == ["冠西電"]
+    assert views.stats_page([dict(c) for c in CARDS], stats_response(), industry="zz")["punish_map"]["selected"]["key"] == "28"
+
+
+def test_punish_map_folds_small_industries_into_others():
+    """被處置最多的 8 個產業各一格，第 9 個以後併成「其他 N 個產業」（灰色，level 0），裡面的股票照次數排。"""
+    codes = ["01", "02", "03", "04", "05", "06", "08", "09", "10", "11"]
+    stocks = [{"stock_id": str(i), "stock_name": f"股{i}", "industry_code": c, "count": 20 - i} for i, c in enumerate(codes)]
+    stocks.append({"stock_id": "x", "stock_name": "股x", "industry_code": "11", "count": 12})
+    industries = [{"industry_code": c, "punishments": 1, "stocks": 1, "companies": 1} for c in codes]
+    pmap = views.punish_map(stocks, industries, pick="others")
+    groups = pmap["groups"]
+    # 產業 11 有兩檔（11＋12＝23 次）排第一；最少的 09（13 次）、10（12 次）併成其他
+    assert (groups[0]["key"], groups[0]["count"]) == ("11", 23)
+    assert len(groups) == 9 and (groups[-1]["name"], groups[-1]["count"], groups[-1]["level"]) == ("其他 2 個產業", 25, 0)
+    assert groups[0]["level"] == 5 and groups[7]["level"] == 4   # 23 次最深；14 次：14／23 的 5 級，無條件進位
+    assert [(r["stock_name"], r["count"], r["industry"]) for r in pmap["selected"]["rows"]] == [
+        ("股7", 13, views.industry_name("09")), ("股8", 12, views.industry_name("10"))]
+    # 股票的深淺和所有股票一起比：最多的 20 次（股0）最深；13 次是 13／20 的 5 級＝3.25，無條件進位 4；12 次剛好 3
+    assert [c["level"] for c in pmap["selected"]["wide"]["cells"]] == [4, 3]
 
 
 def test_history_without_results_does_not_break():
@@ -198,3 +225,12 @@ def test_manual_matching_is_not_counted_as_second_punishment():
     card = {"trade_date": day, "period_start": day, "period_end": datetime.date(2026, 11, 26), "measure_type": "人工管制撮合"}
     assert views.filters_of(card) == set()
     assert views.filters_of({**card, "measure_type": "第二次處置"}) == {"round2"}
+
+
+def test_punish_map_puts_stocks_without_industry_in_others():
+    """公司資料裡沒有產業別的股票：不自成一格（網址的 industry 對不到），併進「其他」，產業寫「產業不明」。"""
+    stocks = [{"stock_id": "1", "stock_name": "甲", "industry_code": "24", "count": 3},
+              {"stock_id": "9", "stock_name": "下市", "industry_code": None, "count": 2}]
+    pmap = views.punish_map(stocks, [{"industry_code": "24", "punishments": 3, "stocks": 1, "companies": 5}])
+    assert [(g["key"], g["name"], g["count"]) for g in pmap["groups"]] == [("24", "半導體業", 3), (views.OTHERS, "其他", 2)]
+    assert pmap["groups"][1]["rows"][0]["industry"] == "產業不明"

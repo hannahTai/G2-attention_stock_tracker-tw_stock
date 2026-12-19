@@ -15,12 +15,14 @@ TIME_TEXT = re.compile(r"\d{2}:\d{2}:\d{2}")
 
 
 class ApiError(Exception):
-    """API 連不上或回錯誤；message 是可以直接顯示給使用者看的中文。"""
+    """API 連不上或回錯誤；message 是可以直接顯示給使用者看的中文。
+    last_date：個股頁那天沒有資料、但以前有時，最後一天（API 給了才有）；錯誤頁做成「看那天的資料」連結。"""
 
-    def __init__(self, message: str, status_code: int | None = None):
+    def __init__(self, message: str, status_code: int | None = None, last_date: datetime.date | None = None):
         super().__init__(message)
         self.message = message
         self.status_code = status_code
+        self.last_date = last_date
 
 
 def restore_types(value):
@@ -52,6 +54,9 @@ def get(path: str, day: datetime.date | None = None) -> dict:
             detail = response.json().get("detail")
         except ValueError:
             detail = None
+        if isinstance(detail, dict):   # 個股頁那天沒有資料：{message, last_date}
+            detail = restore_types(detail)
+            raise ApiError(str(detail.get("message")), response.status_code, detail.get("last_date"))
         raise ApiError(detail if isinstance(detail, str) else f"資料 API 回應錯誤（{response.status_code}）",
                        response.status_code)
     return restore_types(response.json())

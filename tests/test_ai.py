@@ -470,7 +470,7 @@ def test_summarize_card_still_writes_when_news_fails(cards, monkeypatch):
 def test_summarize_card_skips_done_and_missing(cards):
     cards.existing.add(("3653", datetime.date(2026, 11, 20)))
     assert "已經寫過" in ai_task.summarize_card("3653", "20261120")
-    assert "不在卡片牆上（stage_watched_stock），跳過" in ai_task.summarize_card("9999", "20261120")
+    assert "不在監控名單上（stage_watched_stock），跳過" in ai_task.summarize_card("9999", "20261120")
     assert cards.asked == [] and cards.rows == []
 
 

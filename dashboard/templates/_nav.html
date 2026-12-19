@@ -1,11 +1,11 @@
-{# 每一頁都有的四個分頁：首頁、卡片牆、未來幾日、歷史統計（後兩個是統計頁的 part），帶著目前的交易日。
+{# 每一頁都有的四個分頁：首頁、監控名單、未來幾日、歷史統計（後兩個是統計頁的 part），帶著目前的交易日。
    用法：{% from "_nav.html" import nav %}，再 {{ nav(current_view, day, part, stats_query) }}。
    current_view：home_html 給 home、overview_html 給 wall、stats_html 給 stats（再看 part），個股頁都不標。
    在統計頁上，未來幾日／歷史統計之間切換不整頁換（stats.js 換掉內容和這一列，連結帶著目前的交易日） #}
 {% macro nav(current_view, day, part=None, stats_query=None) -%}
 <nav class="nav" id="page-nav" aria-label="切換頁面">
   <a href="{% if day %}?date={{ ymd(day) }}{% else %}/{% endif %}" {% if current_view == 'home' %}aria-current="page"{% endif %}><span class="k">HOME</span>首頁</a>
-  <a href="?view=wall{% if day %}&amp;date={{ ymd(day) }}{% endif %}" {% if current_view == 'wall' %}aria-current="page"{% endif %}><span class="k">WALL</span>卡片牆</a>
+  <a href="?view=wall{% if day %}&amp;date={{ ymd(day) }}{% endif %}" {% if current_view == 'wall' %}aria-current="page"{% endif %}><span class="k">WATCH</span>監控名單</a>
   {% for key, name, k in [("future", "未來幾日", "NEXT"), ("history", "歷史統計", "HIST")] %}
   {% if current_view == 'stats' %}<a href="?{{ stats_query(part=key) }}" data-swap="stats-body page-nav stats-head" {% if key == part %}aria-current="page"{% endif %}><span class="k">{{ k }}</span>{{ name }}</a>
   {% else %}<a href="?view=stats{% if key == 'history' %}&amp;part=history{% endif %}{% if day %}&amp;date={{ ymd(day) }}{% endif %}"><span class="k">{{ k }}</span>{{ name }}</a>{% endif %}
@@ -19,8 +19,8 @@
 <button type="button" class="theme-btn" role="switch" aria-checked="false" aria-label="淺色模式" title="切換深色／淺色"><span class="seg-thumb" aria-hidden="true"></span><span class="seg-opt seg-dark" aria-hidden="true">☾<span class="seg-txt"> 深色</span></span><span class="seg-opt seg-light" aria-hidden="true">☀<span class="seg-txt"> 淺色</span></span></button>
 {%- endmacro %}
 
-{# 交易日選單（卡片牆、統計頁、首頁共用）：一直顯示，也是看資料是哪一天的地方。
-   query(date=…) 回傳換了日期的網址參數（各頁自己的：卡片牆帶著分頁和篩選、統計頁帶著期間） #}
+{# 交易日選單（監控名單、統計頁、首頁共用）：一直顯示，也是看資料是哪一天的地方。
+   query(date=…) 回傳換了日期的網址參數（各頁自己的：監控名單帶著分頁和篩選、統計頁帶著期間） #}
 {% macro datepick(day, dates, query) -%}
 <details class="datepick">
   <summary>交易日 <span class="mono">{{ roc(day) }}</span></summary>

@@ -9,15 +9,17 @@
 這個檔案只做三件事：讀網址參數、打 API、把 render.py 做好的整頁 HTML 回傳給瀏覽器。
 畫面用 Jinja2 範本（templates/）＋ static/style.css。換頁都用網址參數：
     ?date=20261120                       首頁（報價牆）：沒有 view、stock、tab、only、q 時都是首頁
-    ?view=wall&date=20261120&tab=one&only=listed   卡片牆：交易日、分頁、「只看」篩選（有 tab、only、q 也算卡片牆）
-    ?view=wall&q=2330                    卡片牆只留代號或名稱符合的（搜尋框）
+    ?view=wall&date=20261120&tab=one&only=listed   監控名單：交易日、分頁、「只看」篩選（有 tab、only、q 也算監控名單）
+    ?view=wall&q=2330                    監控名單只留代號或名稱符合的（搜尋框）
     ?stock=1795&date=20261120            個股頁（加 &embed=1：放在下方面板的 iframe 裡，不畫標題列、頁尾）
     ?view=stats&date=20261120&part=history   統計頁（part：分頁，未來幾日 future／歷史統計 history）
+    &industry=28                              歷史統計的方塊圖點了哪個產業（產業別代碼，或 others）：下面列出那個產業的股票
 伺服器直接回完整的 HTML（CSS 在 <head>），瀏覽器換頁時舊的畫面留到新的出來才換，不會整頁閃一下空白。
 API 在同一台、查詢很快（幾十毫秒），所以不另外加 cache。
 """
 import datetime
 import logging
+import urllib.parse
 
 import fastapi
 import fastapi.responses
@@ -44,12 +46,12 @@ def parse_date(text: str | None) -> datetime.date | None:
 
 
 def is_embed(params) -> bool:
-    """下方面板（iframe）裡的個股頁（?stock=…&embed=1）：個股頁、錯誤頁都不畫標題列、頁尾和「回卡片牆」。"""
+    """下方面板（iframe）裡的個股頁（?stock=…&embed=1）：個股頁、錯誤頁都不畫標題列、頁尾和「回監控名單」。"""
     return bool(params.get("stock")) and params.get("embed") == "1" and params.get("view") not in ("stats", "home")
 
 
 def is_wall(params) -> bool:
-    """卡片牆：?view=wall，或帶著卡片牆才有的參數（tab、only、q，舊連結也照樣到卡片牆）。其他沒指定的都是首頁。"""
+    """監控名單：?view=wall，或帶著監控名單才有的參數（tab、only、q，舊連結也照樣到監控名單）。其他沒指定的都是首頁。"""
     return params.get("view") == "wall" or (params.get("view") is None and any(params.get(k) for k in ("tab", "only", "q")))
 
 
@@ -68,7 +70,8 @@ def page_html(params) -> tuple[str, int]:
                 return render.error_html(f"看不懂「part={part}」；只能看未來幾日（future）或歷史統計（history）。"), 400
             # 先問 /stats 是哪一天，卡片拿同一天的（兩次之間資料線剛好算完新的一天也不會混）
             stats = client.stats(requested)
-            return render.stats_html(client.cards(stats["trade_date"]), stats, client.dates(), requested, part), 200
+            return render.stats_html(client.cards(stats["trade_date"]), stats, client.dates(), requested, part,
+                                     params.get("industry")), 200
         stock_id = params.get("stock")
         if stock_id and params.get("view") != "home":
             back_params = {key: params.get(key, "") for key in ("tab", "only", "q")}   # 從哪個分頁、篩選、搜尋點進來的
@@ -79,7 +82,9 @@ def page_html(params) -> tuple[str, int]:
         return render.overview_html(client.cards(requested), client.dates(), requested,
                                     params.get("tab", "all"), params.get("only", ""), params.get("q", "")), 200
     except client.ApiError as exc:
-        return render.error_html(exc.message, embed, requested), exc.status_code or 502
+        # 個股頁那天沒有資料、以前有：多一個「看那天的資料」連結，點了才看（其他參數照舊，只換日期）
+        retry = urllib.parse.urlencode({**params, "date": render.ymd(exc.last_date)}) if exc.last_date else ""
+        return render.error_html(exc.message, embed, requested, retry, exc.last_date), exc.status_code or 502
 
 
 @app.exception_handler(Exception)

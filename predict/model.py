@@ -19,6 +19,7 @@ from predict.features import FEATURES, LABELS
 
 CALIBRATION_DAYS = 20      # 最後幾個交易日留給校正
 MIN_TRAIN_DAYS = 40        # 訓練至少要這麼多個交易日（加上校正的，不夠就不預測）
+MIN_PUNISH_CASES = 50     # 聽牌股的再校正：以前至少要這麼多個知道結果的例子（兩種結果都要有）
 MAX_PROBABILITY = 0.99    # 機率最高寫到 99%：校正用的日子不多，isotonic 碰到極端的會給剛好 0 或 1，寫「100%」太武斷
 THREADS = os.environ.get("OMP_NUM_THREADS", "2")   # 梯度提升樹預設用滿全部核心，會搶到同一台的其他 worker
 
@@ -72,6 +73,31 @@ def fit(df: pd.DataFrame, day: datetime.date) -> Models:
 
     return Models(notice=one("label_notice"), counted=one("label_counted"), clause1=one("label_clause1"),
                   empty=empty)
+
+
+def fit_punish_calibration(past: pd.DataFrame) -> tuple[float, float] | None:
+    """聽牌股明天觸發處置的機率再校正的參數（Platt：對原本機率的 logit 做邏輯迴歸，只有兩個參數，例子少也穩）：
+    (intercept, slope)，校正後＝1／(1＋e^-(intercept＋slope×logit(原本的機率)))，套用在 app_prediction_result。
+    模型是對全部股票校正的；聽牌股剛連續被列好幾次，再被列的機會比一般股票高，原本的機率每一段都低了 15～20 個百分點。
+    past：以前的聽牌股，p_punish_raw（原本的機率）、punish_hit（有沒有觸發）。
+    例子不到 MIN_PUNISH_CASES、或只有一種結果，回傳 None（網頁照用原本的機率）。
+
+    >>> past = pd.DataFrame({"p_punish_raw": [0.2, 0.3, 0.4] * 20, "punish_hit": [True, False, True] * 20})
+    >>> import math
+    >>> a, b = fit_punish_calibration(past)
+    >>> round(1 / (1 + math.exp(-(a + b * math.log(0.3 / 0.7)))), 2)   # 以前 0.2～0.4 的有三分之二觸發
+    0.67
+    >>> fit_punish_calibration(past.head(10)) is None
+    True
+    """
+    import numpy as np
+    import sklearn.linear_model
+
+    if len(past) < MIN_PUNISH_CASES or past["punish_hit"].nunique() < 2:
+        return None
+    p = past["p_punish_raw"].astype(float).clip(0.001, 0.999)   # 和 app_prediction_result 一樣夾在 0.001～0.999
+    fitted = sklearn.linear_model.LogisticRegression(C=1e6).fit(np.log(p / (1 - p)).to_frame("logit"), past["punish_hit"].astype(int))
+    return float(fitted.intercept_[0]), float(fitted.coef_[0][0])
 
 
 def score(models: Models, rows: pd.DataFrame) -> pd.DataFrame:

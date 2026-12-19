@@ -6,7 +6,7 @@
 {# 版面：最上面是狀態；下面一欄，由上往下 ——
      AI 摘要 → 股價走勢（近 30／60／90 個交易日收盤價，可切換）→ 離處置還差幾次（四條路徑、30 格紀錄）→ 新聞資訊 → 公開資訊 → 注意紀錄 → 處置紀錄
    後面四區預設收起來（<details class="sec">，整個標題列都能點），標題旁寫幾則；打開後全部列出，新的在前，裡面不再摺疊。
-   embed：從卡片牆用下方面板（static/sheet.js）打開時，不畫標題列、頁尾和「回卡片牆」。
+   embed：從監控名單用下方面板（static/sheet.js）打開時，不畫標題列、頁尾和「回監控名單」。
    要顯示什麼、怎麼寫都在 views.stock_page 決定，這裡只排版。 #}
 {% block content %}
 {% if not embed %}<a class="back" href="?{{ back_query }}">‹ {{ back_label }}</a>{% endif %}
@@ -25,8 +25,8 @@
   {{ ui.foot(wall) }}
 </div>
 
-{# 卡片 AI 摘要（ai_card_summary，經 app_card、API）：沒有摘要（還沒寫、沒通過檢查）就寫一行說明。
-   有摘要時顯示全文和第三句用到的新聞（標題連結、媒體、日期） #}
+{# 卡片 AI 摘要（ai_card_summary，經 app_card、API）：有摘要時顯示全文、第三句用到的新聞（標題連結、媒體、日期）、產生的時間；
+   沒有摘要就寫原因（views.AI_MISSING：沒通過檢查，或還沒寫） #}
 <section class="block">
   <h3>AI 摘要 <span class="muted">僅供參考，不構成投資建議</span></h3>
   <div class="box">
@@ -39,8 +39,9 @@
       {% endfor %}
     </ul>
     {% endif %}
+    {% if ai_summary.made %}<p class="muted small">{{ ai_summary.made }}</p>{% endif %}
     {% else %}
-    <p class="muted small">今天還沒有 AI 摘要。</p>
+    <p class="muted small">{{ ai_missing }}</p>
     {% endif %}
   </div>
 </section>
@@ -53,8 +54,8 @@
     <div class="seg" aria-hidden="true">{% for p in price_charts %}<label for="pr{{ p.days }}">{{ p.days }} 日</label>{% endfor %}</div></div>
   <div class="box">
     {% for p in price_charts %}<div class="pc pc{{ p.days }}">
-    {{ chart.price(p.chart, wall.name ~ " 近 " ~ p.days ~ " 個交易日收盤價走勢，藍點是被列注意的日子" ~ ("，紅底是處置期間" if p.chart.bands else "")) }}
-    <div class="legend-row"><span><i class="key-ink"></i>收盤</span><span><i class="key-dot"></i>被列注意</span>{% if p.chart.bands %}<span><i class="key-band"></i>處置期間</span>{% endif %}</div>
+    {{ chart.price(p.chart, wall.name ~ " 近 " ~ p.days ~ " 個交易日收盤價走勢，藍點是被列注意的日子" ~ ("，紅底是處置期間" if p.chart.bands else "") ~ ("，灰底是停止買賣" if p.chart.halt_bands else "")) }}
+    <div class="legend-row"><span><i class="key-ink"></i>收盤</span><span><i class="key-dot"></i>被列注意</span>{% if p.chart.bands %}<span><i class="key-band"></i>處置期間</span>{% endif %}{% if p.chart.halt_bands %}<span><i class="key-band key-halt"></i>停止買賣</span>{% endif %}</div>
     </div>{% endfor %}
   </div>
 </section>

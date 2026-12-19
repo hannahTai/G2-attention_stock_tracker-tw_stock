@@ -63,6 +63,24 @@ def predict_day(df: pd.DataFrame, day: datetime.date, target: datetime.date) -> 
     return prediction_rows(rows, probs, target)
 
 
+def calibrate_punish(day: datetime.date) -> int:
+    """那天聽牌股「明天觸發處置」機率的再校正參數（model.fit_punish_calibration），寫進 app_punish_calibration：
+    只用那天收盤時已經知道結果的聽牌股（target_date ≤ day）。回傳用了幾個例子；不夠的那天不寫、回傳 0（網頁照用原本的機率）。
+    只看以前的結果，和那天誰是聽牌無關：app_progress 之後重算也不用重跑。"""
+    with repository.get_engine().begin() as conn:
+        past = pd.read_sql(sqlalchemy.text(
+            "SELECT p_punish_raw, punish_hit FROM tw_stock.app_prediction_result "
+            "WHERE punish_hit IS NOT NULL AND target_date <= :day"), conn, params={"day": day})
+        fitted = model.fit_punish_calibration(past)
+        repository.delete_where_in(conn, "app_punish_calibration", "trade_date", [day])
+        if fitted is None:
+            return 0
+        conn.execute(sqlalchemy.text(
+            "INSERT INTO tw_stock.app_punish_calibration (trade_date, intercept, slope, cases) VALUES (:day, :a, :b, :n)"),
+            {"day": day, "a": fitted[0], "b": fitted[1], "n": len(past)})
+    return len(past)
+
+
 @app.task(base=Job)
 def predict_notice(date_yyyymmdd: str) -> str:
     """任務：預測那天（YYYYMMDD）的下一個交易日誰會被列注意，寫進 app_notice_prediction。
@@ -77,5 +95,6 @@ def predict_notice(date_yyyymmdd: str) -> str:
     if rows.empty:
         return f"predict {date_yyyymmdd}：跳過，沒有可以預測的資料（沒有收盤行情，或注意股、處置股還沒整理好）"
     written = replace_predictions(rows, day, backfilled=False)
+    calibrate_punish(day)
     flagged = int((rows["p_notice"] >= PREDICT_THRESHOLD).sum())
     return f"predict {date_yyyymmdd} → {rows['target_date'].iloc[0]:%Y%m%d}：{written} 檔，機率 ≥ {PREDICT_THRESHOLD:.0%} 的 {flagged} 檔"

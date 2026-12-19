@@ -2,13 +2,13 @@
 {% import "_charts.html" as chart %}
 
 {# 統計頁（?view=stats）。兩個分頁（?part=future／history，一次只畫一個）：
-   「明日與未來幾日」（放上面、比較重）：明日交易限制（處置中、即將處置、聽牌，和卡片牆的分頁同名同色，點開列出股票）＋未來出關日程
+   「明日與未來幾日」（放上面、比較重）：明日交易限制（處置中、即將處置、聽牌，和監控名單的分頁同名同色，點開列出股票）＋未來出關日程
    「歷史統計」（8/10 新制以來）：給一般投資人看，回答三個問題，每個都附比較的對象：三格重點 → 聽牌之後會不會被處置 → 聽牌之後股價怎麼走（後來被處置的、沒被處置的、同期大盤）
-   → 最近處置股多不多（每週直條圖＋平均線）；下面是一般的統計：概況 → 處置期間和出關後的股價 → 最常被處置的股票 → 各產業被處置幾次。
+   → 最近處置股多不多（每週直條圖＋平均線）；下面是一般的統計：概況 → 處置期間和出關後的股價 → 哪些產業最常被處置（方塊圖，點了換成那個產業的股票）。
    漲跌都寫平均＋10 次裡約幾次下跌。只陳述過去的數字和次數，不推論以後會怎樣、不給建議。
    檔＝股票、次＝事件；漲跌一位小數、帶 ▲▼，漲紅跌綠。
    資料都在 views.stats_page()、圖的座標在 charts.py；長條都是 CSS（不用 JavaScript）。
-   分頁在標題列（base.html 的 #page-nav：卡片牆／未來幾日／歷史統計）；static/stats.js 在背景抓新的頁面、
+   分頁在標題列（base.html 的 #page-nav：監控名單／未來幾日／歷史統計）；static/stats.js 在背景抓新的頁面、
    只換掉 data-swap 寫的那幾塊，不整頁重新載入；換分頁時 #page-nav 和交易日選單（#stats-head）也一起換，連結才會帶著新的參數。 #}
 
 {% block title %}統計・注意股，還差幾步？{% endblock %}
@@ -37,14 +37,15 @@
 {%- endmacro %}
 {# 預測的一組：一檔一列（名稱膠囊｜機率長條｜過去的日子標中了沒）；點名稱拉出個股頁，點其他地方展開關鍵數字；
    沒有到門檻的寫 empty，那天沒有預測（target 是空的）寫「這天沒有預測」 #}
-{% macro pred_list(rows, empty, target) -%}
+{% macro pred_list(rows, empty, target, kind) -%}
 {% if not target %}<p class="muted">這天沒有預測。</p>
 {% elif rows %}
-<ol class="rel-list pred">
+<ol class="rel-list pred pred-{{ kind }}">
   {% for s in rows %}
-  <li><details class="rel"><summary class="rel-row"><a class="pred-name" href="?stock={{ s.id }}&amp;date={{ ymd(day) }}&amp;from=stats">{{ s.name }}<span class="code">{{ s.id }}</span></a>
-    <span class="rel-bar pred" role="img" aria-label="{{ s.name }} 機率 {{ s.pct }}%"><i style="width: {{ s.width }}%"></i><b class="mono">{{ s.pct }}%</b>{% if s.result %}<span class="pred-result {{ s.result }}">{{ '中' if s.result == 'hit' else '沒中' }}</span>{% endif %}</span><span class="chev" aria-hidden="true"></span></summary>
-    <ul class="pred-facts">{% for f in s.facts %}<li>{{ f.text }}{% if f.chg %} <span class="chg {{ f.chg.tone }} mono">{{ f.chg.text }}</span>{% endif %}</li>{% endfor %}</ul>
+  <li><details class="rel"><summary class="rel-row"><span class="pred-who"><a class="pred-name" href="?stock={{ s.id }}&amp;date={{ ymd(day) }}&amp;from=stats">{{ s.name }}<span class="code">{{ s.id }}</span></a>{% if s.result %}<span class="pred-result {{ s.result }}"><span aria-hidden="true">{{ '✓' if s.result == 'hit' else '✕' }}</span>{{ '中' if s.result == 'hit' else '沒中' }}</span>{% endif %}</span>
+    <b class="pred-pct mono">{{ s.pct }}%</b><span class="chev" aria-hidden="true"></span>
+    <span class="pred-bar" role="img" aria-label="{{ s.name }} 機率 {{ s.pct }}%"><i style="width: {{ s.width }}%"></i></span></summary>
+    <dl class="pred-facts">{% for f in s.facts %}<div><dt>{{ f.label }}</dt><dd class="mono{% if f.tone %} chg {{ f.tone }}{% endif %}">{{ f.value }}</dd></div>{% endfor %}</dl>
   </details></li>
   {% endfor %}
 </ol>
@@ -92,7 +93,7 @@
       <div class="block-head"><h3 id="predict-title">明天可能被列注意</h3></div>
       {{ pr_sub }}
       <div class="box">
-        {{ pred_list(pr.notice, "明天沒有機率 ≥ " ~ pr.threshold ~ "% 的", pr.target_date) }}
+        {{ pred_list(pr.notice, "明天沒有機率 ≥ " ~ pr.threshold ~ "% 的", pr.target_date, "notice") }}
       </div>
       <p class="note">{% if pr.accuracy %}近 {{ pr.accuracy.days }} 個交易日，機率 ≥ {{ pr.threshold }}% 的 {{ pr.accuracy.flagged }} 檔裡，約 {{ pr.accuracy.tenths }} 成真的被列；被列注意的股票隔天再被列，約 {{ pr.accuracy.baseline_tenths }} 成。{% endif %}機率是用過去的行情和被列紀錄估計的（機器學習），不是股價預測。</p>
     </section>
@@ -100,9 +101,9 @@
       <div class="block-head"><h3 id="predict-punish-title">明天可能觸發處置</h3></div>
       {{ pr_sub }}
       <div class="box">
-        {{ pred_list(pr.punish, "聽牌的股票，明天觸發處置的機率都不到 " ~ pr.threshold ~ "%", pr.target_date) }}
+        {{ pred_list(pr.punish, "聽牌的股票，明天觸發處置的機率都不到 " ~ pr.threshold ~ "%", pr.target_date, "punish") }}
       </div>
-      <p class="note">聽牌（差 1 次就處置）的股票，明天觸發處置的機率：只差連續 3 次第 1 款的要被列第 1 款，其他的被列第 1～8 款就會觸發。</p>
+      <p class="note">聽牌＝再被列 1 次就處置（只差連續 3 次第 1 款的，要被列第 1 款）。{% if pr.punish_accuracy %}近 {{ pr.punish_accuracy.days }} 個交易日機率 ≥ {{ pr.threshold }}% 的 {{ pr.punish_accuracy.flagged }} 檔，{{ pr.punish_accuracy.hits }} 檔真的處置。{% endif %}</p>
     </section>
   </div>
 </section>
@@ -119,7 +120,7 @@
   <li class="mv-row{% if sub %} sub{% endif %}">
     <span class="mv-label">{{ title }}</span>
     <span class="mv-track" role="img" aria-label="{{ title }}：平均{{ s.word }}"><i class="{{ s.tone }}" style="width: {{ s.width }}%"></i></span>
-    <span class="mv-val"><b class="mono chg {{ s.tone }}">{{ s.text }}</b><span class="hb-sub">{{ s.n }} 次裡 {{ s.down }} 次跌</span></span>
+    <span class="mv-val"><b class="mono chg {{ s.tone }}">{{ s.text }}</b><span class="mv-sub">{{ s.n }} 次裡 {{ s.down }} 次跌</span></span>
   </li>
   {% endif %}
   {%- endmacro %}
@@ -183,7 +184,7 @@
     <p class="note">依處置開始的那週算，同一次公告兩次只算一次；這週（還沒過完的）和不滿一週的畫成淡色，不算進平均。</p>
   </section>
 
-  {# 一般的統計：概況 → 處置期間和出關後的股價 → 最常被處置的股票 → 各產業被處置幾次 #}
+  {# 一般的統計：概況 → 處置期間和出關後的股價 → 哪些產業最常被處置（方塊圖，點了換成那個產業的股票） #}
   <h2 class="group-title subgroup-title" id="general-title">其他統計<span class="muted"><span class="mono">{{ md(history_start) }}～{{ md(day) }}</span>（新制以來），只算上市公司</span></h2>
 
   {# 5. 概況：一排四格數字 #}
@@ -223,41 +224,35 @@
     {% else %}<p class="muted">還沒有結束的處置</p>{% endif %}
   </section>
 
-  {# 7. 最常被處置的股票：一檔一列（名稱連到個股頁｜次數長條｜幾次、最近一次）；次數一樣的，最近一次比較晚的在前 #}
-  <section class="block" aria-labelledby="top-title">
-    <div class="block-head"><h3 id="top-title">最常被處置的股票</h3></div>
-    {% if top_stocks %}
-    <div class="box">
-      <ol class="hb rank-hb">
-        {% for s in top_stocks %}
-        <li class="hb-row">
-          <span class="hb-label"><a href="?stock={{ s.stock_id }}&amp;date={{ ymd(day) }}&amp;from=history">{{ s.stock_name or s.stock_id }}<span class="code">{{ s.stock_id }}</span></a></span>
-          <span class="hb-track" aria-hidden="true"><i style="width: {{ s.width }}%"></i></span>
-          <span class="hb-val"><b class="mono">{{ s.count }}</b> 次<span class="hb-sub">最近 <span class="mono">{{ md(s.last_start) }}～{{ md(s.last_end) }}</span></span></span>
-        </li>
-        {% endfor %}
-      </ol>
+  {# 哪些產業最常被處置：方塊圖（一格一個產業，面積＝被處置幾次，越多越深；「其他產業」灰色），寬螢幕、手機各排一張，CSS 只顯示一張。
+     點一格：下面換成那個產業的股票，一樣是方塊圖（data-swap 只換這一塊；沒有 JavaScript 時整頁換）；點股票從下方拉出個股頁。
+     stock：格子是股票（連到個股頁），不是產業 #}
+  {% macro tm(layout, cls, picked=None, stock=False) -%}
+  <div class="tm {{ cls }}" style="aspect-ratio: {{ layout.width }} / {{ layout.height }}">
+    {% for c in layout.cells %}{% set k = c.box %}
+    {# 股票：連到這天的個股頁；處置過很久、最近沒被列注意的，個股頁會說明那天沒有資料（api/routes.py 的 missing_stock） #}
+    {% if stock %}{% set say = c.label ~ " " ~ c.stock_id ~ "（" ~ c.industry ~ "）：被處置 " ~ c.count ~ " 次，最近 " ~ md(c.last_start) ~ "～" ~ md(c.last_end) %}
+    <a class="tm-cell tm-stock lv{{ c.level }}" href="?stock={{ c.stock_id }}&amp;date={{ ymd(day) }}&amp;from=history"
+    {%- else %}{% set say = c.name ~ "：被處置 " ~ c.count ~ " 次（" ~ c.stocks ~ " 檔）" %}
+    <a class="tm-cell lv{{ c.level }}" href="?{{ stats_query(industry=c.key) }}#map-title" data-swap="map-block"{% if c.key == picked %} aria-current="true"{% endif %}
+    {%- endif %} style="left: {{ k.left }}%; top: {{ k.top }}%; width: {{ k.width }}%; height: {{ k.height }}%" title="{{ say }}" aria-label="{{ say }}">
+      {%- if c.fits %}<span class="tm-name">{{ c.label }}</span>{% if c.count_fits %}<span class="tm-n mono">{{ c.count }} 次</span>{% endif %}{% endif %}</a>
+    {% endfor %}
+  </div>
+  {%- endmacro %}
+  <section class="block" id="map-block" aria-labelledby="map-title">
+    <div class="block-head"><h3 id="map-title">哪些產業最常被處置？</h3></div>
+    {% set pmap = punish_map %}
+    {% if pmap %}{% set sel = pmap.selected %}
+    <div class="box tm-box">
+      {{ tm(pmap.wide, "tm-wide", sel.key) }}
+      {{ tm(pmap.narrow, "tm-narrow", sel.key) }}
+      <div class="tm-legend" aria-hidden="true">被處置次數：少{% for i in range(1, pmap.levels + 1) %}<i class="lv{{ i }}"></i>{% endfor %}多<span><i class="lv0"></i>其他產業（併在一起）</span></div>
+      <h4 class="tm-pick">{{ sel.name }}<span class="muted">被處置 <b class="mono">{{ sel.count }}</b> 次、<b class="mono">{{ sel.stocks }}</b> 檔{% if sel.companies %}（這個產業共 {{ sel.companies }} 家上市公司）{% endif %}</span></h4>
+      {{ tm(sel.wide, "tm-wide", stock=True) }}
+      {{ tm(sel.narrow, "tm-narrow", stock=True) }}
     </div>
-    <p class="note">被處置最多次的 {{ top_stocks|length }} 檔；次數一樣的，最近一次比較晚的排前面。點名稱看個股頁。</p>
-    {% else %}<p class="muted">還沒有處置</p>{% endif %}
-  </section>
-
-  {# 8. 各產業被處置幾次：一個產業一列（名稱｜次數長條｜幾次，小字幾檔、這個產業有幾家上市公司） #}
-  <section class="block" aria-labelledby="industry-title">
-    <div class="block-head"><h3 id="industry-title">哪些產業最常被處置？</h3></div>
-    {% if industries %}
-    <div class="box">
-      <ol class="hb rank-hb">
-        {% for r in industries %}
-        <li class="hb-row">
-          <span class="hb-label">{{ r.name }}</span>
-          <span class="hb-track" aria-hidden="true"><i style="width: {{ r.width }}%"></i></span>
-          <span class="hb-val"><b class="mono">{{ r.punishments }}</b> 次<span class="hb-sub">{{ r.stocks }} 檔／共 {{ r.companies }} 家</span></span>
-        </li>
-        {% endfor %}
-      </ol>
-    </div>
-    <p class="note">被處置次數最多的 {{ industries|length }} 個產業（證交所的產業別）。「共幾家」是這個產業現在有幾家上市公司：公司多的產業，次數本來就容易多。</p>
+    <p class="note">上面一格是一個產業（證交所的產業別），下面一格是一檔股票；格子越大、顏色越深，被處置越多次（同一次公告兩次只算一次；股票的深淺和所有股票一起比）。點產業看那個產業的股票，點股票看個股頁。</p>
     {% else %}<p class="muted">還沒有處置</p>{% endif %}
   </section>
 </section>

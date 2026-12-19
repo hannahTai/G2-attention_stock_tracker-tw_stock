@@ -229,7 +229,7 @@ def summarize_card(stock_id: str, date_yyyymmdd: str) -> str:
         return f"{key} 已經寫過（{card_summarizer.PROMPT_VERSION}），跳過"
     card = repository.card_facts(stock_id, day)
     if card is None:
-        return f"{key} 那天不在卡片牆上（stage_watched_stock），跳過"
+        return f"{key} 那天不在監控名單上（stage_watched_stock），跳過"
     announcements = repository.recent_announcements(
         stock_id, parse_yyyymmdd(days_before(date_yyyymmdd, repository.CARD_ANNOUNCEMENT_DAYS)), day)
     note = ""

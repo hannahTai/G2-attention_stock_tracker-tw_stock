@@ -5,11 +5,11 @@
 -- 先 DROP 再 CREATE：重跑會用最新的定義蓋掉舊的，不影響資料
 -- （PostgreSQL 的 CREATE OR REPLACE VIEW 不能拿掉欄位、改欄位順序或型別，所以整個重建）
 
-DROP VIEW IF EXISTS app_card, app_trading_day, app_calendar, app_stock_price, app_holiday, app_company, app_notice_history, app_punish_history,
+DROP VIEW IF EXISTS app_card, app_trading_day, app_calendar, app_stock_price, app_stock_untraded, app_holiday, app_company, app_notice_history, app_punish_history,
     app_announcement, app_stock_news, app_prediction_result, stage_watched_stock;
 
 
--- ---------- 卡片牆、個股頁最上面 ----------
+-- ---------- 監控名單、個股頁最上面 ----------
 -- app_progress 每一列，加上名稱、收盤價、今天被列的款次、處置中那次的措施、公告則數
 CREATE VIEW app_card AS
 SELECT
@@ -28,7 +28,7 @@ SELECT
     -- 今天有沒有被列注意（今日注意股）
     n.stock_id IS NOT NULL AS is_listed_today,
 
-    -- 是不是上市公司（卡片牆只放上市公司，不放權證、ETF）
+    -- 是不是上市公司（監控名單只放上市公司，不放權證、ETF）
     EXISTS (
         SELECT 1
         FROM stage_company co
@@ -79,8 +79,11 @@ SELECT
     -- 卡片 AI 摘要（最新一版、通過檢查的；還沒寫、沒通過的為 NULL）和第三句用到的新聞
     cs.summary AS ai_summary,
     cs.news_ids AS ai_summary_news_ids,
-    cs.summarized_at AS ai_summary_at,   -- 這一列寫入的時間（網頁不顯示）
-    cs.reused AS ai_summary_reused       -- 輸入和前一天一樣，沿用前一天的摘要
+    cs.summarized_at AS ai_summary_at,   -- 這一列寫入的時間（網頁寫「MM/DD HH:MM 產生」）
+    cs.reused AS ai_summary_reused,      -- 輸入和前一天一樣，沿用前一天的摘要
+    -- 寫過的最新一版沒通過檢查時，是哪一版（通過的、沒寫過的為 NULL）。沒有 ai_summary 時 API 用它說明原因：
+    -- 和現在的 prompt 版本（ai/card_summarizer.py 的 PROMPT_VERSION）一樣＝沒通過檢查；舊版沒通過、新版還沒寫＝還沒寫
+    CASE WHEN NOT last_cs.summary_ok THEN last_cs.prompt_version END AS ai_summary_failed_version
 
 FROM app_progress p
 
@@ -91,6 +94,14 @@ LEFT JOIN LATERAL (
     ORDER BY NULLIF(regexp_replace(x.prompt_version, '\D', '', 'g'), '')::INT DESC NULLS LAST, x.summarized_at DESC   -- v8 比 v7 新
     LIMIT 1
 ) cs ON TRUE
+
+LEFT JOIN LATERAL (
+    SELECT x.summary_ok, x.prompt_version
+    FROM ai_card_summary x
+    WHERE x.stock_id = p.stock_id AND x.card_date = p.trade_date
+    ORDER BY NULLIF(regexp_replace(x.prompt_version, '\D', '', 'g'), '')::INT DESC NULLS LAST, x.summarized_at DESC   -- 和上面同一個順序
+    LIMIT 1
+) last_cs ON TRUE
 
 -- 每個交易日的「往前第 30 個營業日」（含當天）先算好一次再接回來；不夠 30 天就用第一個交易日。
 -- 不要改回每列各算一次：3 萬列 × 每列一個子查詢，整張排序要 40 秒
@@ -147,10 +158,15 @@ SELECT
                       AND c.clause BETWEEN 1 AND 8)
     END AS counted_hit,
     -- 聽牌（差 1 次就處置）的明天觸發處置的機率和答案：只差「連續 3 次第 1 款」的要第 1 款才算，其他路第 1～8 款都算；
-    -- 不是聽牌的是 NULL
-    CASE WHEN pr.steps_left IS DISTINCT FROM 1 THEN NULL
-         WHEN LEAST(pr.streak5_left, pr.in10_left, pr.in30_left) = 1 THEN p.p_counted
-         ELSE p.p_clause1
+    -- 不是聽牌的是 NULL。
+    -- p_punish_raw：模型原本的機率（對全部股票校正過，但聽牌股明顯偏低）；
+    -- p_punish：網頁用的，那天有再校正的參數（app_punish_calibration）就套上去，最高 0.99。
+    -- 不壓在 p_notice 以下：聽牌股的 p_notice 一樣偏低；反過來，網頁讀 p_notice 時取兩個裡大的（觸發處置一定要先被列）
+    raw.p_punish_raw,
+    CASE WHEN raw.p_punish_raw IS NULL THEN NULL
+         WHEN cal.trade_date IS NULL THEN raw.p_punish_raw
+         ELSE LEAST(0.99, 1 / (1 + EXP(-(cal.intercept + cal.slope
+                  * LN(LEAST(GREATEST(raw.p_punish_raw, 0.001), 0.999) / (1 - LEAST(GREATEST(raw.p_punish_raw, 0.001), 0.999)))))))
     END AS p_punish,
     CASE WHEN pr.steps_left IS DISTINCT FROM 1 OR closed.trade_date IS NOT NULL OR d.query_date IS NULL THEN NULL
          ELSE EXISTS (SELECT 1 FROM stage_notice_clause c WHERE c.trade_date = p.target_date AND c.stock_id = p.stock_id
@@ -158,6 +174,13 @@ SELECT
     END AS punish_hit
 FROM app_notice_prediction p
 LEFT JOIN app_progress pr ON pr.trade_date = p.trade_date AND pr.stock_id = p.stock_id
+CROSS JOIN LATERAL (
+    SELECT CASE WHEN pr.steps_left IS DISTINCT FROM 1 THEN NULL
+                WHEN LEAST(pr.streak5_left, pr.in10_left, pr.in30_left) = 1 THEN p.p_counted
+                ELSE p.p_clause1
+           END AS p_punish_raw
+) raw
+LEFT JOIN app_punish_calibration cal ON cal.trade_date = p.trade_date
 LEFT JOIN stage_notice_day d ON d.query_date = p.target_date
 LEFT JOIN stage_trading_day closed ON closed.trade_date = p.target_date AND NOT closed.is_trading;
 
@@ -166,6 +189,11 @@ LEFT JOIN stage_trading_day closed ON closed.trade_date = p.target_date AND NOT 
 CREATE VIEW app_stock_price AS
 SELECT trade_date, stock_id, close_price, price_change
 FROM stage_stock_price;
+
+-- 收盤行情裡有列、那天沒成交的；個股頁的走勢圖用它分出「沒有成交」和「停止買賣」（兩張都沒有這檔）
+CREATE VIEW app_stock_untraded AS
+SELECT trade_date, stock_id
+FROM stage_stock_untraded;
 
 
 -- ---------- 休市日 ----------
@@ -309,7 +337,7 @@ LEFT JOIN ai_news_story st   -- 每則新聞一列
 
 -- ---------- 關注的股票（stage 層）----------
 -- 每個交易日關注哪些股票：往前 30 個交易日（含當天）被列注意過的（要點的「30 個營業日內」）。
--- 只讀 stage。規則引擎（analyze，寫 app_progress＝卡片牆）、新聞摘要、卡片 AI 摘要都用這個決定要算、要寫哪些，規則只寫在這裡；
+-- 只讀 stage。規則引擎（analyze，寫 app_progress＝監控名單）、新聞摘要、卡片 AI 摘要都用這個決定要算、要寫哪些，規則只寫在這裡；
 -- 新聞線的 crawler 抓重大訊息、新聞也讀這裡（股價線整理好當天的注意股以後；還沒有那天就用之前最近一個交易日，見 repository.watched_companies）。
 -- 處置中、在注意累計名單上的股票一定是最近被列注意過的，所以不用另外加。
 -- is_company：上市公司（權證、ETF 為否：規則引擎照樣算，但沒有重大訊息、不查新聞、不寫 AI 摘要）

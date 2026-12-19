@@ -15,7 +15,7 @@ from transform.transformer import (
     punish_watchlist_to_frame, clean_announcement, clean_company, company_to_frame, clean_holiday, clean_notice,
     clean_news_detail, clean_punish, clean_punish_watchlist, clean_stock_news, clean_stock_price, clean_trading_day,
     news_detail_to_frame, stock_news_to_frame,
-    stock_price_to_frame,
+    stock_price_to_frame, untraded_stocks,
 )
 
 
@@ -334,6 +334,9 @@ def test_stock_price_picks_the_price_table_and_drops_untraded():
     row = df.iloc[0]
     assert (row["trade_date"], row["close_price"], row["high_price"], row["volume_shares"]) == (day, 315.5, 318.0, 1234000)
     assert row["price_change"] == 5.5
+    # 有列、沒成交的另外記（收盤行情根本沒列的＝停止買賣，兩邊都沒有）
+    untraded_df = untraded_stocks(stock_price_to_frame(price_envelope([traded, untraded])), day)
+    assert untraded_df.to_dict("records") == [{"trade_date": day, "stock_id": "9999", "stock_name": "沒成交"}]
 
 
 def test_stock_price_on_closed_day_is_empty():

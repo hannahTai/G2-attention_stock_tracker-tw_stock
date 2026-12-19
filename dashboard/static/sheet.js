@@ -1,10 +1,10 @@
-// 從下面拉出個股頁的面板（iframe 載入 ?stock=…&embed=1）。卡片牆、統計頁和首頁（home.js）共用。
+// 從下面拉出個股頁的面板（iframe 載入 ?stock=…&embed=1）。監控名單、統計頁和首頁（home.js）共用。
 //   Sheet.create({ onClose }) → { open(href, opener), close(), isOpen(), el }
 //     onClose：使用者自己關掉時（✕、點旁邊的暗處、Esc）才呼叫，程式叫 close() 不呼叫。
 //     open(href, opener)：href 是個股頁的網址，opener 是關掉後焦點要回去的元素。
 //   面板先開一半高（手機高一點）；左上的按鈕放大成整個畫面、再按縮回來（下次打開還是一半）。
 //   面板打開時 Tab 只在面板裡轉（放大、關閉、iframe），不會跑到後面的東西。
-// 卡片牆（有 .row 的頁面）、統計頁的未來幾日：點一檔不換頁，拉出面板；網址會換成個股頁的網址（pushState），上一頁、Esc、點旁邊的暗處都會關掉；
+// 監控名單（有 .row 的頁面）、統計頁的未來幾日：點一檔不換頁，拉出面板；網址會換成個股頁的網址（pushState），上一頁、Esc、點旁邊的暗處都會關掉；
 // 關掉後焦點回到原本那一列；按「下一頁」回到個股頁的網址會再打開面板。
 // 沒有 JavaScript、或按著 Ctrl／⌘／Shift 點（另開分頁）時，照樣是一般連結。
 window.Sheet = {
@@ -46,7 +46,7 @@ window.Sheet = {
       maxBtn.setAttribute('aria-pressed', on);
     }
     maxBtn.addEventListener('click', () => setMax(!sheet.classList.contains('sheet-maxed')));
-    // 使用者自己關掉：先關，再讓頁面做自己的事（卡片牆要退回上一筆網址）
+    // 使用者自己關掉：先關，再讓頁面做自己的事（監控名單要退回上一筆網址）
     function dismiss() { if (sheet.hidden) return; close(); onClose?.(); }
     sheet.querySelector('.sheet-scrim').addEventListener('click', dismiss);
     closeBtn.addEventListener('click', dismiss);
@@ -78,9 +78,9 @@ window.Sheet = {
   },
 };
 
-// 卡片牆（.row 的名稱）、未來幾日（點開列出的股票 .rel-stocks）、歷史統計（最常被處置的股票 .rank-hb）：點一檔拉出面板，網址跟著換
+// 監控名單（.row 的名稱）、未來幾日（點開列出的股票 .rel-stocks）、歷史統計（方塊圖點開的產業裡，股票的格子 .tm-stock）：點一檔拉出面板，網址跟著換
 (() => {
-  const LINKS = '.row .nm a, .rel-stocks a, .rank-hb a, a.pred-name';
+  const LINKS = '.row .nm a, .rel-stocks a, a.tm-stock, a.pred-name';
   if (!document.querySelector('.row, #stats-body')) return;   // 未來幾日的股票可能在 stats.js 換內容後才出現
   // backPending：關面板時叫了 history.back()、popstate 還沒回來；這段時間點別列不開，免得上一頁晚到把新開的面板關掉
   let listUrl = location.href, backPending = false;

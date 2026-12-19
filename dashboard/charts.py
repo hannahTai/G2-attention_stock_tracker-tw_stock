@@ -4,6 +4,7 @@
   price_chart()   個股頁的走勢：近 30 個交易日收盤價一條線，被列注意的日子打點，處置期間畫底色
 
 圖不靠 JavaScript：數字直接標在圖上（平均線、走勢右邊的價錢）；點一下（或滑鼠移上去）顯示那天的說明卡片（tip，CSS 做的）。
+每週的數字也放在直條圖下可以打開的表（bars 的 when／count）：不用滑鼠、讀螢幕軟體也讀得到。
 顏色用 kind（accent、amber、seal…），範本把它換成 style.css 的顏色變數。
 """
 import dataclasses
@@ -149,6 +150,7 @@ def column_chart(weeks: list[datetime.date], counts: list[int], height: int = 20
              "height": round(axis.y(0) - axis.y(c), 1), "partial": partial[i],
              "slot_x": round(PAD_LEFT + i * slot, 1), "slot_width": round(slot, 1),
              "label": f"{w:%m/%d}那週：新增處置 {c} 次" + ("（未滿一週，不計入平均）" if partial[i] else ""),
+             "when": when(w), "count": c,   # 圖下「看數字」的表
              "tip": tip(PAD_LEFT + (i + 0.5) * slot, PAD_TOP, when(w) + ("（未滿一週）" if partial[i] else ""),
                         [{"label": "新增處置", "value": c, "kind": "seal"}])}
             for i, (w, c) in enumerate(zip(weeks, counts, strict=True))]
@@ -172,7 +174,7 @@ def column_chart(weeks: list[datetime.date], counts: list[int], height: int = 20
 
 
 def pct_text(pct: float, decimals: int = 2) -> str:
-    """漲跌幅 → 「▲3.50%」「▼1.23%」「0.00%」：和個股卡片、卡片牆的寫法一樣（台股習慣漲▲跌▼、預設兩位小數）。
+    """漲跌幅 → 「▲3.50%」「▼1.23%」「0.00%」：和個股卡片、監控名單的寫法一樣（台股習慣漲▲跌▼、預設兩位小數）。
 
     >>> pct_text(3.5), pct_text(-1.234), pct_text(0), pct_text(6.84, 1)
     ('▲3.50%', '▼1.23%', '0.00%', '▲6.8%')
@@ -241,18 +243,26 @@ def price_label(value: float, step: float) -> str:
 
 
 def price_chart(days: list[datetime.date], closes: dict[datetime.date, dict], listed: dict[datetime.date, str],
-                punish_periods: list[tuple[datetime.date, datetime.date]], height: int = 240) -> dict | None:
+                punish_periods: list[tuple[datetime.date, datetime.date]], height: int = 240,
+                halted: frozenset[datetime.date] = frozenset()) -> dict | None:
     """個股頁的走勢圖：days 是近 30、60 或 90 個交易日；closes[日子] = {close, change}（沒成交的日子沒有，線在那裡斷開）；
     listed[日子] = 那天被列的款（例如 "1,2"），在線上打藍點；處置期間畫淡紅底色。一天都沒有收盤價時回傳 None（不畫）。
     每天一塊看不見的直條（hits），點一下或滑鼠移上去顯示那天的收盤、漲跌、被列哪幾款（和統計頁的圖同一套說明卡片）。
+    halted：停止買賣的日子（例如減資換發新股），和處置期間一樣畫底色（灰，halt_bands），收盤寫「停止買賣」；
+    其他沒有收盤價的寫「沒有成交」。
 
     >>> d = [datetime.date(2026, 12, 1), datetime.date(2026, 12, 2), datetime.date(2026, 12, 3)]
     >>> chart = price_chart(d, {d[0]: {"close": 30, "change": 0}, d[2]: {"close": 33, "change": 3}}, {d[2]: "1"},
     ...                     [(d[1], d[2])])
-    >>> len(chart["segments"]), [p["day"] for p in chart["dots"]], [lv["text"] for lv in chart["levels"]], len(chart["bands"])
-    (2, ['12/03'], ['2日高 33', '2日低 30', '今日收盤 33'], 1)
+    >>> len(chart["segments"]), len(chart["lone"]), [p["day"] for p in chart["dots"]], [lv["text"] for lv in chart["levels"]]
+    (0, 2, ['12/03'], ['2日高 33', '2日低 30', '12/03 收盤 33'])
+    >>> len(chart["bands"])
+    1
     >>> chart["hits"][2]["tip"]["rows"][1]["value"], chart["hits"][1]["tip"]["rows"][0]["value"]
     ('▲10.00%', '沒有成交')
+    >>> halt = price_chart(d, {d[0]: {"close": 30, "change": 0}}, {}, [], halted=frozenset({d[1], d[2]}))
+    >>> halt["hits"][1]["label"], len(halt["halt_bands"]), len(halt["lone"])   # 連續停止買賣的日子畫成一塊；12/01 單獨一天畫點
+    ('12/02：收盤 停止買賣', 1, 1)
     >>> price_chart(d, {d[0]: {"close": 30, "change": 0}}, {}, [])["levels"][2]["text"]   # 最後一天沒成交
     '12/01 收盤 30'
     >>> price_chart(d, {}, {}, []) is None
@@ -265,7 +275,7 @@ def price_chart(days: list[datetime.date], closes: dict[datetime.date, dict], li
     pad = (max(values) - min(values)) * 0.08 or max(values) * 0.01
     lo, hi, step = price_range(max(0.0, min(values) - pad), max(values) + pad)
     left = 14 + 7.5 * max(len(price_label(v, step)) for v in (lo, hi))   # y 軸的數字多長，左邊就留多寬
-    right = WIDTH - 118   # 右邊寫虛線的價錢（「30日高 1,234.5」）
+    right = WIDTH - 140   # 右邊寫虛線的價錢（最長的是「10/13 收盤 1,234.5」，粗體等寬字）
     count = len(days)
     top, bottom = PAD_TOP, height - PAD_BOTTOM
 
@@ -276,22 +286,36 @@ def price_chart(days: list[datetime.date], closes: dict[datetime.date, dict], li
         return top + (1 - (v - lo) / (hi - lo)) * (bottom - top)
 
     slot = x(1) - x(0) if count > 1 else right - left
-    # 線：連續有收盤價的日子連成一段，沒成交的日子斷開
-    segments, current = [], []
-    for i, d in enumerate(days):
-        if d in closes:
-            current.append(f"{x(i):.1f},{y(closes[d]['close']):.1f}")
-        elif current:
-            segments.append(" ".join(current))
-            current = []
-    if current:
-        segments.append(" ".join(current))
+
+    def runs(wanted) -> list[tuple[int, int]]:   # 連續符合的日子：每一段的（第一天, 最後一天）的位置
+        found = []
+        for i, d in enumerate(days):
+            if d not in wanted:
+                continue
+            if found and found[-1][1] == i - 1:
+                found[-1] = (found[-1][0], i)
+            else:
+                found.append((i, i))
+        return found
+
+    # 線：連續有收盤價的日子連成一段，沒成交的日子斷開；前後都沒有收盤價的單獨一天連不成線，畫一個點（lone）
+    segments, lone = [], []
+    for first, last in runs(closes):
+        if first == last:
+            lone.append({"x": round(x(first), 1), "y": round(y(closes[days[first]]["close"]), 1)})
+        else:
+            segments.append(" ".join(f"{x(i):.1f},{y(closes[days[i]]['close']):.1f}" for i in range(first, last + 1)))
+
+    def band(first: int, last: int) -> dict:
+        x1, x2 = max(left, x(first) - slot / 2), min(right, x(last) + slot / 2)
+        return {"x": round(x1, 1), "width": round(x2 - x1, 1)}
+
     bands = []
     for start, end in punish_periods:
         inside = [i for i, d in enumerate(days) if start <= d <= end]
         if inside:
-            x1, x2 = max(left, x(inside[0]) - slot / 2), min(right, x(inside[-1]) + slot / 2)
-            bands.append({"x": round(x1, 1), "width": round(x2 - x1, 1)})
+            bands.append(band(inside[0], inside[-1]))
+    halt_bands = [band(first, last) for first, last in runs(halted)]   # 停止買賣：連續的日子畫成一塊（和處置期間一樣的底色，換成灰）
 
     def punished(d: datetime.date) -> bool:
         return any(start <= d <= end for start, end in punish_periods)
@@ -305,11 +329,10 @@ def price_chart(days: list[datetime.date], closes: dict[datetime.date, dict], li
     for i, d in enumerate(days):
         row = closes.get(d)
         # kind plain：說明卡片那一行不畫色點（收盤、漲跌不是哪一條線）；tone：漲紅跌綠
-        change = row.get("change") if row else None
         rows = ([{"label": "收盤", "value": short_price(row["close"]), "kind": "plain"},
                  {"label": "漲跌", "value": change_text(row), "kind": "plain",
-                  "tone": tone(change)}] if row else
-                [{"label": "收盤", "value": "沒有成交", "kind": "plain"}])
+                  "tone": tone(row.get("change"))}] if row else
+                [{"label": "收盤", "value": "停止買賣" if d in halted else "沒有成交", "kind": "plain"}])
         if d in listed:
             rows.append({"label": "被列注意", "value": f"第{listed[d].replace(',', '、')}款", "kind": "accent"})
         if punished(d):
@@ -321,10 +344,10 @@ def price_chart(days: list[datetime.date], closes: dict[datetime.date, dict], li
     traded = [d for d in days if d in closes]
     last_day = traded[-1]
     last = closes[last_day]["close"]
-    # 橫向虛線：30 日高、30 日低（這段期間最高、最低的收盤，不是盤中的高低；同一種虛線）、今日收盤（點線），
+    # 橫向虛線：30 日高、30 日低（這段期間最高、最低的收盤，不是盤中的高低；同一種虛線）、最後一天的收盤（點線），
     # 右邊寫「30日高 xxx」（股票網站常見的「52 週高／低」寫法）；標籤太近的往下推開（spread_labels），不疊在一起
-    # 最後一天（選的那天，整頁的「今天」）有成交寫「今日收盤」；那天沒成交，寫最後一次成交是哪天
-    last_name = "今日收盤" if last_day == days[-1] else f"{last_day:%m/%d} 收盤"
+    # 收盤一律寫日期（「11/17 收盤」）：選的那天常常不是今天，寫「今日收盤」會誤會；那天沒成交，就是最後一次成交的那天
+    last_name = f"{last_day:%m/%d} 收盤"
     seen = len(values)   # 有成交的天數：沒成交的日子沒有價錢，「30日高」只在 30 天都有成交時才這樣寫
     levels = [{"kind": "high", "text": f"{seen}日高 {short_price(max(values))}", "y": y(max(values))},
               {"kind": "low", "text": f"{seen}日低 {short_price(min(values))}", "y": y(min(values))},
@@ -338,8 +361,90 @@ def price_chart(days: list[datetime.date], closes: dict[datetime.date, dict], li
         v += step
     return {
         "width": WIDTH, "height": height, "top": top, "bottom": bottom, "left": round(left, 1), "right": right,
-        "y_ticks": ticks, "x_ticks": date_ticks(days, x), "segments": segments, "bands": bands,
+        "y_ticks": ticks, "x_ticks": date_ticks(days, x), "segments": segments, "lone": lone, "bands": bands, "halt_bands": halt_bands,
         "dots": [{"x": round(x(i), 1), "y": round(y(closes[d]["close"]), 1), "day": f"{d:%m/%d}"}
                  for i, d in enumerate(days) if d in listed and d in closes],
         "hits": hits, "levels": levels,
     }
+
+
+# ---------- 方塊圖（統計頁：哪些產業、哪些股票最常被處置）----------
+# 一格一個產業；格子的面積＝被處置幾次。座標用百分比（HTML 的 left／top／width／height），
+# 框的大小由 CSS 的 aspect-ratio 固定：寬螢幕、手機各排一次（排法跟長寬比有關，手機直的排比較不會切成細長條）。
+TM_NAME = (15, 14, 18, 8)    # 寫得下名稱：每個字約 15 寬（13px 粗體，再留一點）、左右留白 14、一行 18 高、上下留白 8；
+                             # 太長的可以折成幾行，格子放不下整個名稱就不寫（不切成「…」）
+TM_COUNT = 18                # 名稱下面還有一行高才寫「5 次」
+
+
+def squarify(values: list[float], x: float, y: float, w: float, h: float) -> list[tuple[float, float, float, float]]:
+    """把 (x, y, w, h) 的長方形切成面積和 values 成正比的格子，格子盡量接近正方形（squarified treemap，Bruls 等人 2000）。
+    values 要由大到小；回傳 (x, y, w, h)，順序和 values 一樣。
+
+    >>> squarify([6, 6, 4, 3, 2, 2, 1], 0, 0, 6, 4)[:2]
+    [(0, 0, 3.0, 2.0), (0, 2.0, 3.0, 2.0)]
+    >>> round(sum(r[2] * r[3] for r in squarify([3, 2, 1], 0, 0, 10, 6)), 6)
+    60.0
+    """
+    total = sum(values)
+    if total <= 0 or w <= 0 or h <= 0:
+        return [(x, y, 0.0, 0.0) for _ in values]
+    areas = [v * w * h / total for v in values]
+
+    def worst(row: list[float], side: float) -> float:   # 這一排裡最細長的格子有多細長（長邊／短邊）
+        s = sum(row)
+        return max(max(row) * side * side / (s * s), s * s / (side * side * min(row)))
+
+    rects, i = [], 0
+    while i < len(areas):
+        side = min(w, h)
+        row, i = [areas[i]], i + 1
+        while i < len(areas) and areas[i] > 0 and worst(row + [areas[i]], side) <= worst(row, side):
+            row.append(areas[i])
+            i += 1
+        s = sum(row)
+        if w >= h:   # 寬的：這一排是左邊的一直欄
+            col, cy = s / h, y
+            for a in row:
+                rects.append((x, cy, col, a / col))
+                cy += a / col
+            x, w = x + col, w - col
+        else:        # 高的：這一排是上面的一橫列
+            line, cx = s / w, x
+            for a in row:
+                rects.append((cx, y, a / line, line))
+                cx += a / line
+            y, h = y + line, h - line
+    return rects
+
+
+def _box(x: float, y: float, w: float, h: float, width: float, height: float) -> dict:
+    """座標 → 佔整個框的百分比（left、top、width、height）。"""
+    return {"left": round(x / width * 100, 2), "top": round(y / height * 100, 2),
+            "width": round(w / width * 100, 2), "height": round(h / height * 100, 2)}
+
+
+def treemap(items: list[dict], width: int, height: int, shown: int | None = None) -> dict:
+    """方塊圖：items 是 [{count, label, …}]，由大到小；一個 item 一格（面積＝count）。
+    box 是佔整個框的百分比；fits、count_fits：格子寫得下整個名稱（label）、次數才寫（寫不下就不寫，不切成「…」）。
+    shown：這個版面最窄會顯示成幾 px 寬（網頁照框的寬度縮放格子，字不跟著縮）：照最窄的時候算寫不寫得下，縮小了也不會被切掉。
+
+    >>> one = [{"count": 1, "label": "五個字名稱"}]
+    >>> treemap(one, 100, 40)["cells"][0]["fits"], treemap(one, 100, 40, shown=60)["cells"][0]["fits"]   # 縮到 60px 寬：一行只剩 3 個字
+    (True, False)
+
+    >>> tm = treemap([{"count": 3, "label": "甲"}, {"count": 1, "label": "很長很長很長的名稱"}], 400, 300)
+    >>> [c["box"] for c in tm["cells"]][0], [c["fits"] for c in tm["cells"]], tm["width"], tm["height"]   # 100 寬一行 5 個字：折兩行
+    ({'left': 0.0, 'top': 0.0, 'width': 75.0, 'height': 100.0}, [True, True], 400, 300)
+    >>> treemap([{"count": 3, "label": "甲"}, {"count": 1, "label": "名稱"}], 400, 20)["cells"][1]["fits"]   # 太矮：一行也放不下
+    False
+    """
+    scale = (shown or width) / width
+    cells = []
+    for item, (x, y, w, h) in zip(items, squarify([i["count"] for i in items], 0, 0, width, height), strict=True):
+        px_w, px_h = w * scale, h * scale   # 最窄時格子實際幾 px
+        per_line = max(0, int((px_w - TM_NAME[1]) // TM_NAME[0]))   # 一行寫得下幾個字
+        lines = -(-len(item.get("label", "")) // per_line) if per_line >= 2 else 99   # 一行不到兩個字：不寫
+        used = lines * TM_NAME[2] + TM_NAME[3]
+        cells.append({**item, "box": _box(x, y, w, h, width, height), "fits": used <= px_h,
+                      "count_fits": used + TM_COUNT <= px_h})
+    return {"width": width, "height": height, "cells": cells}

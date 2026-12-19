@@ -139,9 +139,13 @@ def transform_market_daily(month_yyyymm: str) -> str:
 
 @app.task(base=Job)
 def transform_stock_price(date_yyyymmdd: str) -> str:
-    """每日收盤行情（一天）→ stage_stock_price。"""
-    return transform_one("stock_price", date_yyyymmdd, lambda raw: {
-        "stage_stock_price": transformer.clean_stock_price(transformer.stock_price_to_frame(raw), parse_yyyymmdd(date_yyyymmdd))})
+    """每日收盤行情（一天）→ stage_stock_price（有成交的）、stage_stock_untraded（有列、沒成交的）。"""
+    day = parse_yyyymmdd(date_yyyymmdd)
+
+    def build(raw: dict) -> dict:   # 整理一次，分成有成交、沒成交兩張
+        traded, untraded = transformer.split_stock_price(transformer.stock_price_rows(transformer.stock_price_to_frame(raw), day))
+        return {"stage_stock_price": traded, "stage_stock_untraded": untraded}
+    return transform_one("stock_price", date_yyyymmdd, build)
 
 
 @app.task(base=Job)
