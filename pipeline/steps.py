@@ -90,7 +90,7 @@ def run_step(name: str, start: str, end: str, refetch: bool = False, daily: bool
         print(f"沒設 ANTHROPIC_API_KEY，{name} 不用做")
         return 0
     if not schema_is_current():
-        print("schema/*.sql 改過，資料庫還沒更新：先跑 wsl docker compose run --rm setup（建表、更新 VIEW），再重跑")
+        print("schema/*.sql 改過，資料庫還沒更新：先跑 docker compose run --rm setup（建表、更新 VIEW），再重跑")
         return 1
     jobs = step.build(start, end, refetch, daily=daily) if step.takes_daily else step.build(start, end, refetch)
     if not jobs:

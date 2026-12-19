@@ -80,7 +80,7 @@ def main(argv: list[str] | None = None) -> None:
     start = date_utils.parse_yyyymmdd_strict(args.start)
     end = date_utils.parse_yyyymmdd_strict(args.end) if args.end else date_utils.today()
     if not schema_is_current():
-        raise SystemExit("schema/*.sql 改過，資料庫還沒更新：先跑 wsl docker compose run --rm setup")
+        raise SystemExit("schema/*.sql 改過，資料庫還沒更新：先跑 docker compose run --rm setup")
     result = run(start, end, write=not args.dry_run)
     print(result)
     if result.get("precision") is not None:

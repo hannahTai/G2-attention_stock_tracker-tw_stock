@@ -42,7 +42,7 @@ Airflow（`dags/`，畫面在 http://localhost:8081）只管排程和順序：�
 
 只有一條規則：抓資料的步驟常常是「大部分成功、少數幾份失敗」，所以抓資料之後的下一步（下一份資料、整理）前一步失敗也照做（Airflow 的 trigger_rule none_skipped：失敗照做，被跳過就跟著跳過；DAG 裡寫 `keep_going=True`）；其他步驟前一步失敗就不做（例如整理失敗就不算還差幾次、不跑 AI）。
 
-每一步處理這一輪排定的那天（台灣時間；Airflow 啟動時補跑錯過的那一輪、重試，都還是排定的那天）；被股價線觸發、手動觸發的沒有排定時間，處理這一輪建立的那天。同一輪的每一步都是同一天，跑過午夜也一樣。每一步開始時都比對 `schema/*.sql` 和資料庫上次建表時的雜湊值（記在資料庫 `tw_stock` schema 的 COMMENT，還原舊備份也看得出來），不一樣就失敗、不寫：先跑 `wsl docker compose run --rm setup`（建表、更新 VIEW）再重跑。
+每一步處理這一輪排定的那天（台灣時間；Airflow 啟動時補跑錯過的那一輪、重試，都還是排定的那天）；被股價線觸發、手動觸發的沒有排定時間，處理這一輪建立的那天。同一輪的每一步都是同一天，跑過午夜也一樣。每一步開始時都比對 `schema/*.sql` 和資料庫上次建表時的雜湊值（記在資料庫 `tw_stock` schema 的 COMMENT，還原舊備份也看得出來），不一樣就失敗、不寫：先跑 `docker compose run --rm setup`（建表、更新 VIEW）再重跑。
 
 **股價線**（`tw_stock_stock_line`，每天 18:00，一輪不到一分鐘）：
 
@@ -64,7 +64,7 @@ start ┬ 觀測站：crawl_mops_list → crawl_mops_detail → transform_mops �
 
 **回補**（`tw_stock_backfill`，手動觸發，表單填開始、結束（空的＝補到今天）、要不要全部重抓）：兩條線都跑，先股價線、再新聞線（新聞線要讀股價線整理好的注意股）。股價線有失敗照樣跑新聞線；最後的 `end` 要兩條線都成功，哪一條失敗這一輪就算失敗。不重試、沒有時間上限。
 
-同一條線同一時間只跑一輪（`max_active_runs=1`），兩條線、回補可以同時跑：每一步寫入都只讓比較新的抓取蓋掉舊的，重跑不會重複。建表、更新 VIEW 會鎖住很多表，在 `wsl docker compose run --rm setup` 做（`docker compose up` 時也會跑）：要挑資料線沒在跑的時候（在 Airflow 畫面上看沒有正在跑的 tw_stock_* ），不然可能和正在寫的步驟互相卡住。
+同一條線同一時間只跑一輪（`max_active_runs=1`），兩條線、回補可以同時跑：每一步寫入都只讓比較新的抓取蓋掉舊的，重跑不會重複。建表、更新 VIEW 會鎖住很多表，在 `docker compose run --rm setup` 做（`docker compose up` 時也會跑）：要挑資料線沒在跑的時候（在 Airflow 畫面上看沒有正在跑的 tw_stock_* ），不然可能和正在寫的步驟互相卡住。
 
 ## 有失敗時怎麼查、怎麼補
 

@@ -1,11 +1,11 @@
 # 注意股，還差幾步？一鍵啟動：PostgreSQL、RabbitMQ、Celery worker、Flower、資料 API、網頁
 #
-# Docker 裝在 WSL 裡：在 Windows 的 PowerShell 要在前面加 wsl（在 WSL 的終端機裡直接打 docker compose）
-#   wsl docker compose up -d --build        # 啟動（第一次或改了套件加 --build）
+# 專案 clone 在 WSL 裡（例如 ~/projects/），在 WSL 的終端機、專案資料夾下打 docker compose
+#   docker compose up -d --build        # 啟動（第一次或改了套件加 --build）
 #   本機開發時 .env 的 COMPOSE_FILE 會把 docker-compose.local.yml 疊上來：程式碼直接掛進容器，api、web 存檔就自動重載（見那個檔）
-#   wsl docker compose ps                   # 看狀態
-#   wsl docker compose logs -f celery-transform   # 看 log（服務名稱見下面；log 檔另外存在 data/logs/）
-#   wsl docker compose down                 # 停掉（資料留在 volume pgdata）
+#   docker compose ps                   # 看狀態
+#   docker compose logs -f celery-transform   # 看 log（服務名稱見下面；log 檔另外存在 data/logs/）
+#   docker compose down                 # 停掉（資料留在 volume pgdata）
 #   資料線的排程、手動跑一次、回補：都在 Airflow 的畫面（http://localhost:8081，DAG 見 dags/）
 #
 # 網址（本機）：
@@ -66,7 +66,7 @@ x-celery: &celery
 # Airflow 的服務共同的。每一步用 DockerOperator 起專案 image 的臨時容器跑（課程的串法三，DAG 見 dags/）：
 # - 下面的專案連線設定（和 .env）不是 Airflow 自己用的，是 task 執行時複製給臨時容器的（dags/tw_stock_common.py 的 STEP_ENV_NAMES）
 # - /var/run/docker.sock：只掛給 airflow-scheduler，讓它起容器（等於可以操作這台電腦的 Docker）
-# - HOST_PROJECT_DIR：專案在主機上的路徑（WSL 看到的，例如 /mnt/d/…/G2-attention_stock_tracker-tw_stock），備份把 data/backup 掛進臨時容器
+# - HOST_PROJECT_DIR：專案在主機上的路徑（WSL 看到的，例如 /home/你/projects/G2-attention_stock_tracker-tw_stock），備份把 data/backup 掛進臨時容器
 x-airflow: &airflow
   <<: *app
   build:
@@ -86,7 +86,7 @@ x-airflow: &airflow
     LOG_DIR: /app/logs
     STEP_IMAGE: attention-stock-tracker   # 臨時容器的 image（上面的 x-image）
     STEP_NETWORK: tw_stock_network        # 臨時容器接的網路（最下面的 networks），用服務名稱連 db、rabbitmq
-    HOST_PROJECT_DIR: ${HOST_PROJECT_DIR:?.env 要設 HOST_PROJECT_DIR（專案在 WSL 看到的路徑，例如 /mnt/d/…/G2-attention_stock_tracker-tw_stock）}
+    HOST_PROJECT_DIR: ${HOST_PROJECT_DIR:?.env 要設 HOST_PROJECT_DIR（專案在 WSL 看到的路徑，例如 /home/你/projects/G2-attention_stock_tracker-tw_stock）}
     AIRFLOW__CORE__EXECUTOR: LocalExecutor
     AIRFLOW__CORE__DAGS_FOLDER: /app/dags
     AIRFLOW__CORE__LOAD_EXAMPLES: "false"

@@ -119,7 +119,7 @@ common/                     各資料夾共用（crawler、transform、analyze �
 ├─ rules.py                   處置規則的常數（門檻、計入的款次、新制、處置天數、撮合間隔）：規則引擎和網頁共用
 └─ hash_utils.py              雜湊工具：url_md5（新聞的 news_id＝連結的 md5）
 schema/                     建表 SQL：raw.sql、stage.sql、app.sql、view.sql（給網頁讀的 VIEW）、ai.sql（AI 結果）、log.sql（任務歷史）
-scripts/                    .bat：從 raw 重算（rebuild）、網站（web：API ＋ 網頁）；airflow_init.sh：Airflow 自己的資料庫；
+scripts/                    .bat（Windows 用）：從 raw 重算（rebuild）、網站（web：API ＋ 網頁）；airflow_init.sh：Airflow 自己的資料庫；
                             .py：備份（backup_db）、確認備份還原得回來（check_backup）、每天的檢查（check_health）、AI 品質報表（ai_report）
 tests/                      測試
 docs/                       流程說明（flow.md）、任務與佇列（queues.md）、資料表（tables.md）、處置規則（rules.md）、AI 項目（ai_plan.md）、提案
@@ -133,20 +133,22 @@ dags/                       Airflow 的 DAG：股價線、新聞線、回補、�
 
 ### Docker Compose（一鍵啟動）
 
-PostgreSQL、RabbitMQ、8 個 Celery worker、Flower、Airflow、資料 API、網頁全部用 Docker 跑（Docker 裝在 WSL 裡，在 PowerShell 要打 `wsl docker compose …`）：
+PostgreSQL、RabbitMQ、8 個 Celery worker、Flower、Airflow、資料 API、網頁全部用 Docker 跑。專案 clone 在 WSL 自己的硬碟（例如 `~/projects/`），下面的指令都在 WSL 的終端機、專案資料夾下打（放在 `/mnt/c`、`/mnt/d` 會慢，存檔也不會自動重載）：
 
 ```bash
+cd ~/projects
+git clone https://github.com/hannahTai/G2-attention_stock_tracker-tw_stock.git
+cd G2-attention_stock_tracker-tw_stock
 cp .env.example .env                                # 填入密碼（資料庫、RabbitMQ、Flower、AIRFLOW_JWT_SECRET、HOST_PROJECT_DIR 一定要填；AI 項目要 ANTHROPIC_API_KEY，沒填就跳過）
-wsl docker compose up -d --build --remove-orphans       # 啟動（第一次會建表；--remove-orphans 順便刪掉 compose 檔已經拿掉的服務，例如舊的 producer）
+docker compose up -d --build --remove-orphans       # 啟動（第一次會建表；--remove-orphans 順便刪掉 compose 檔已經拿掉的服務，例如舊的 producer）
 ```
 
-排程開始自動跑：打開 Airflow（http://localhost:8081，帳號 `admin`，密碼是 `.env` 的 `AIRFLOW_PASSWORD`），`tw_stock_stock_line`、`tw_stock_news_line` 右上角 Trigger 可以手動跑一次；回補用 `tw_stock_backfill`（表單填期間）；改了 `schema/*.sql` 先跑 `wsl docker compose run --rm setup`（建表、更新 VIEW；沒跑的話每一步都會失敗、不寫）。
-以前用 Windows 工作排程器跑的（`G2-attention_stock_tracker-daily`、`-news`、`-backup`、`-check`）要刪掉，不然會和 Airflow 重複跑。
+排程開始自動跑：打開 Airflow（http://localhost:8081，帳號 `admin`，密碼是 `.env` 的 `AIRFLOW_PASSWORD`），`tw_stock_stock_line`、`tw_stock_news_line` 右上角 Trigger 可以手動跑一次；回補用 `tw_stock_backfill`（表單填期間）；改了 `schema/*.sql` 先跑 `docker compose run --rm setup`（建表、更新 VIEW；沒跑的話每一步都會失敗、不寫）。
 
 開發時 `.env` 的 `COMPOSE_FILE` 把 `docker-compose.local.yml` 疊上來：程式碼直接掛進容器，api、web 存檔自動重載；改了任務的程式要重啟 worker：
 
 ```bash
-wsl docker compose restart celery-crawl-twse celery-crawl-mops celery-crawl-finmind celery-crawl-news   celery-transform celery-analyze celery-ai celery-predict
+docker compose restart celery-crawl-twse celery-crawl-mops celery-crawl-finmind celery-crawl-news   celery-transform celery-analyze celery-ai celery-predict
 ```
 
 | 服務 | 網址 |
@@ -164,19 +166,17 @@ worker 的 log 在 `data/logs/`，每天一個檔、留 30 天：`crawl_twse-…
 
 ### 本機（不用 Docker 跑程式，資料庫還是要有）
 
-預設 `USE_CELERY=1`：任務送進 RabbitMQ 給 Compose 裡的 Celery worker 做（要先 `wsl docker compose up -d`）。沒開 Docker 時，`.env` 設 `USE_CELERY=0` 就改成在這台電腦依序執行，不需要 RabbitMQ。
+預設 `USE_CELERY=1`：任務送進 RabbitMQ 給 Compose 裡的 Celery worker 做（要先 `docker compose up -d`）。沒開 Docker 時，`.env` 設 `USE_CELERY=0` 就改成在這台電腦依序執行，不需要 RabbitMQ。
 
 ```bash
-git clone https://github.com/hannahTai/G2-attention_stock_tracker-tw_stock.git
-cd G2-attention_stock_tracker-tw_stock
-cp .env.example .env   # 填入 PostgreSQL 連線資訊
+cd ~/projects/G2-attention_stock_tracker-tw_stock   # 同一份 clone
 uv sync                # 安裝套件（依 uv.lock）
 uv run python -m pipeline.steps analyze   # 只跑一步（今天；可加 --start、--end）；排程、整條線、回補在 Airflow
 ```
 
 回補一段期間用 Airflow 的 `tw_stock_backfill`（兩條線都跑，先股價線；已經抓完整的跳過，勾 refetch 全部重抓）。AI 任務只有一個 worker、一次做一個，大量回補請挑沒有排程的時段跑，不然排程的新聞線要排在後面等。
 
-網站分兩個程式，開兩個終端機各跑一個（或直接執行 `scripts\run_web.bat`，兩個一起開；Docker Compose 已經在跑就不用，埠號會撞）：
+網站分兩個程式，開兩個終端機各跑一個（Windows 上也可以執行 `scripts\run_web.bat`，兩個一起開；Docker Compose 已經在跑就不用，埠號會撞）：
 
 ```bash
 uv run uvicorn api.main:app --reload --port 8001   # 1. 資料 API，文件 http://localhost:8001/docs

@@ -183,10 +183,11 @@ def toast_script(title: str, lines: list[str]) -> str:
 
 
 def notify(title: str, lines: list[str]) -> None:
-    """跳 Windows 通知。中文用 -EncodedCommand（UTF-16）傳，不會變亂碼；跳不出來（不是 Windows、沒登入）就算了，結果照樣印在 log。"""
+    """跳 Windows 通知。中文用 -EncodedCommand（UTF-16）傳，不會變亂碼；在 Windows 或 WSL 裡都叫 powershell.exe。
+    跳不出來（不是 Windows、沒登入）就算了，結果照樣印在 log。"""
     encoded = base64.b64encode(toast_script(title, lines).encode("utf-16-le")).decode("ascii")
     try:
-        subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+        subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
                        check=False, timeout=30, capture_output=True)
     except (OSError, subprocess.TimeoutExpired) as e:
         print(f"（通知跳不出來：{type(e).__name__}）")

@@ -86,7 +86,7 @@ AI 這段五個任務都在 `ai` 一個 worker，一次做一個：只有它載�
 
 ## 8 個 worker
 
-一個 worker 聽一個佇列。三個名字各用在不同地方：Docker 服務（`wsl docker compose restart`）、Celery worker 名稱（Flower、`job_run.worker`）、佇列（RabbitMQ、送任務時指定）。
+一個 worker 聽一個佇列。三個名字各用在不同地方：Docker 服務（`docker compose restart`）、Celery worker 名稱（Flower、`job_run.worker`）、佇列（RabbitMQ、送任務時指定）。
 
 | Docker 服務 | Celery worker 名稱 | 聽的佇列 | 做什麼 | 同時做幾個 | 為什麼是這個數字 |
 |---|---|---|---|---|---|
