@@ -5,7 +5,7 @@
 
 正式的資料庫完全不碰：備份檔裡的 DROP／CREATE DATABASE、\\connect 這幾行拿掉，其他的全部送進 <資料庫>_restore_check。
 還原有任何錯誤就停（psql 的 ON_ERROR_STOP），結束代碼 1。每個月、或改了備份的方式以後跑一次。
-找 psql 和 scripts/backup_db.py 找 pg_dump 一樣：.env 的 PSQL → PATH；都沒有就用 WSL 裡 Docker 容器（PG_CONTAINER）內建的 psql。
+找 psql 和 scripts/backup_db.py 找 pg_dump 一樣：.env 的 PSQL → PATH；都沒有就用 Docker 容器（PG_CONTAINER）內建的 psql。
 """
 import argparse
 import collections.abc
@@ -19,6 +19,7 @@ import threading
 
 import sqlalchemy
 
+import backup_db   # 同一個資料夾：叫 docker 的方式和 backup_db 一樣
 from common import repository
 from common.config import BACKUP_DIR, DB_HOST, DB_NAME, DB_PASSWORD, DB_PORT, DB_USER, PG_CONTAINER
 RESTORE_DATABASE = f"{DB_NAME}_restore_check"
@@ -55,10 +56,11 @@ def psql_command(database: str) -> tuple[list[str], dict | None]:
     path = os.environ.get("PSQL") or shutil.which("psql")
     if path:
         return [path, f"--host={DB_HOST}", f"--port={DB_PORT}", *options(os.devnull)], {**os.environ, "PGPASSWORD": DB_PASSWORD}
-    if shutil.which("wsl") and DB_HOST in ("127.0.0.1", "localhost"):   # 容器裡連自己的資料庫不用密碼；輸出丟到容器裡的 /dev/null
+    docker = backup_db.docker_command()
+    if docker and DB_HOST in ("127.0.0.1", "localhost"):   # 容器裡連自己的資料庫不用密碼；輸出丟到容器裡的 /dev/null
         # 只有資料庫就在這台電腦（容器）時才用：建、刪還原用的資料庫走 DB_HOST，psql 也要連同一台
-        return ["wsl", "docker", "exec", "-i", PG_CONTAINER, "psql", *options("/dev/null")], None
-    raise SystemExit("找不到 psql（可在 .env 設 PSQL=完整路徑）；資料庫不在這台電腦時，不能用 WSL 容器裡的 psql")
+        return [*docker, "exec", "-i", PG_CONTAINER, "psql", *options("/dev/null")], None
+    raise SystemExit("找不到 psql（可在 .env 設 PSQL=完整路徑）；資料庫不在這台電腦時，不能用容器裡的 psql")
 
 
 def restore(backup: pathlib.Path) -> None:

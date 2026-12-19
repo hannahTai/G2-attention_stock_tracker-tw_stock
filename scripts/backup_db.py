@@ -4,9 +4,10 @@
     uv run python scripts/backup_db.py --keep 30    # 留最近 30 份（預設 14）
 
 還原（會整個蓋掉同名資料庫，先確認）：
-    gzip -dc data/backup/tw_stock_20261114_233000.sql.gz | wsl docker exec -i postgres psql -U postgres -d postgres
+    gzip -dc data/backup/tw_stock_20261114_233000.sql.gz | docker exec -i postgres psql -U postgres -d postgres   # 在 WSL 裡
 
-找 pg_dump：.env 的 PG_DUMP → PATH；都沒有就用 WSL 裡 Docker 容器（PG_CONTAINER，預設 postgres）內建的 pg_dump。
+找 pg_dump：.env 的 PG_DUMP → PATH；都沒有就用 Docker 容器（PG_CONTAINER，預設 postgres）內建的 pg_dump
+（在 WSL 裡直接 docker，在 Windows 上 wsl docker）。
 連線設定從 .env 讀（common/config.py）。密碼用環境變數 PGPASSWORD 交給 pg_dump，不放在命令列上（命令列別人看得到）。
 """
 import argparse
@@ -26,14 +27,24 @@ DUMP_OPTIONS = ["--clean", "--if-exists", "--create", "--no-owner", "--encoding=
 
 
 def dump_command() -> tuple[list[str], dict]:
-    """pg_dump 的命令和環境變數。Windows 上有裝 PostgreSQL 就直接用，沒有就到 WSL 的容器裡跑。"""
+    """pg_dump 的命令和環境變數。有裝 PostgreSQL 就直接用，沒有就到資料庫的容器裡跑。"""
     path = os.environ.get("PG_DUMP") or shutil.which("pg_dump")
     if path:
         cmd = [path, f"--host={DB_HOST}", f"--port={DB_PORT}", f"--username={DB_USER}", *DUMP_OPTIONS, DB_NAME]
         return cmd, {**os.environ, "PGPASSWORD": DB_PASSWORD}
-    if shutil.which("wsl"):   # 容器裡連自己的資料庫不用密碼
-        return ["wsl", "docker", "exec", PG_CONTAINER, "pg_dump", f"--username={DB_USER}", *DUMP_OPTIONS, DB_NAME], None
-    raise SystemExit("找不到 pg_dump（可在 .env 設 PG_DUMP=完整路徑），也沒有 WSL 可以用容器裡的 pg_dump")
+    docker = docker_command()
+    if docker:   # 容器裡連自己的資料庫不用密碼
+        return [*docker, "exec", PG_CONTAINER, "pg_dump", f"--username={DB_USER}", *DUMP_OPTIONS, DB_NAME], None
+    raise SystemExit("找不到 pg_dump（可在 .env 設 PG_DUMP=完整路徑），也沒有 docker 可以用容器裡的 pg_dump")
+
+
+def docker_command() -> list[str] | None:
+    """叫 docker 的方式：在 WSL（Linux）裡直接 docker；在 Windows 上 docker 裝在 WSL 裡，要 wsl docker。都沒有是 None。"""
+    if shutil.which("docker"):
+        return ["docker"]
+    if shutil.which("wsl"):
+        return ["wsl", "docker"]
+    return None
 
 
 def dump(out_path: pathlib.Path) -> None:

@@ -471,7 +471,7 @@ VIEW 是存起來的查詢，不複製資料；網頁查的時候資料庫才去
 
 ## ai 層
 
-AI 項目的結果（由 `ai/task.py` 寫入）。和 `app_*` 分開：`app_*` 隨時可以從 stage 免費重算；AI 結果重跑要花錢、同樣的輸入每次答案可能不同，所以拿到就留著。重算 stage、app（`run_rebuild.bat`）不碰 `ai_*` 表。
+AI 項目的結果（由 `ai/task.py` 寫入）。和 `app_*` 分開：`app_*` 隨時可以從 stage 免費重算；AI 結果重跑要花錢、同樣的輸入每次答案可能不同，所以拿到就留著。重算 stage、app（`scripts/rebuild.sh`）不碰 `ai_*` 表。
 
 ### ai_announcement_label　公告分類
 

@@ -87,7 +87,7 @@ uv run python -m pipeline.steps analyze        --start 20261113 --end 20261113
 
 單獨跑 AI 的步驟時照順序：新聞線的 crawler、transform 跑完再跑 ai（卡片只看公告、新聞清單抓過沒，整理成 stage 要在它前面）。
 
-- 改了規則或 transform，要從 raw 重算一段期間：`scripts\run_rebuild.bat 20260701`（先跑測試，再跑 transform、analyze，不打 API）。
+- 改了規則或 transform，要從 raw 重算一段期間：`scripts/rebuild.sh 20260701`（先跑測試，再跑 transform、analyze，不打 API）。
 - 官方事後更正了某天的資料：`tw_stock_backfill` 從那天補到今天。還差幾次要往回看 30 個交易日，所以會一起重算到今天。
 - 注意累計名單只有最新一份，漏跑要在下一個交易日收盤前補。
 
@@ -190,7 +190,7 @@ uv run python scripts/check_backup.py                   # 備份還原到另一�
 真的要還原（會蓋掉整個 tw_stock）：
 
 ```bash
-gzip -dc data/backup/tw_stock_20261114_233000.sql.gz | wsl docker exec -i postgres psql -U postgres -d postgres
+gzip -dc data/backup/tw_stock_20261114_233000.sql.gz | docker exec -i postgres psql -U postgres -d postgres
 ```
 
 ## 排程（Airflow）

@@ -119,7 +119,7 @@ common/                     各資料夾共用（crawler、transform、analyze �
 ├─ rules.py                   處置規則的常數（門檻、計入的款次、新制、處置天數、撮合間隔）：規則引擎和網頁共用
 └─ hash_utils.py              雜湊工具：url_md5（新聞的 news_id＝連結的 md5）
 schema/                     建表 SQL：raw.sql、stage.sql、app.sql、view.sql（給網頁讀的 VIEW）、ai.sql（AI 結果）、log.sql（任務歷史）
-scripts/                    .bat（Windows 用）：從 raw 重算（rebuild）、網站（web：API ＋ 網頁）；airflow_init.sh：Airflow 自己的資料庫；
+scripts/                    rebuild.sh：從 raw 重算一段期間；airflow_init.sh：Airflow 自己的資料庫；
                             .py：備份（backup_db）、確認備份還原得回來（check_backup）、每天的檢查（check_health）、AI 品質報表（ai_report）
 tests/                      測試
 docs/                       流程說明（flow.md）、任務與佇列（queues.md）、資料表（tables.md）、處置規則（rules.md）、AI 項目（ai_plan.md）、提案
@@ -176,7 +176,7 @@ uv run python -m pipeline.steps analyze   # 只跑一步（今天；可加 --sta
 
 回補一段期間用 Airflow 的 `tw_stock_backfill`（兩條線都跑，先股價線；已經抓完整的跳過，勾 refetch 全部重抓）。AI 任務只有一個 worker、一次做一個，大量回補請挑沒有排程的時段跑，不然排程的新聞線要排在後面等。
 
-網站分兩個程式，開兩個終端機各跑一個（Windows 上也可以執行 `scripts\run_web.bat`，兩個一起開；Docker Compose 已經在跑就不用，埠號會撞）：
+網站分兩個程式，開兩個終端機各跑一個（Docker Compose 已經在跑就不用，埠號會撞）：
 
 ```bash
 uv run uvicorn api.main:app --reload --port 8001   # 1. 資料 API，文件 http://localhost:8001/docs
