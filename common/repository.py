@@ -808,13 +808,13 @@ def insert_card_summary(row: dict) -> None:
         "ai_card_summary", row,
         "ON CONFLICT (card_id, prompt_version) DO UPDATE SET summary = EXCLUDED.summary, news_ids = EXCLUDED.news_ids, "
         "input_hash = EXCLUDED.input_hash, summary_ok = EXCLUDED.summary_ok, reused = EXCLUDED.reused, model = EXCLUDED.model, "
-        "summarized_at = EXCLUDED.summarized_at, announcement_count = EXCLUDED.announcement_count "
+        "summarized_at = EXCLUDED.summarized_at, announcement_count = EXCLUDED.announcement_count, updated_at = LOCALTIMESTAMP(0) "
         f"WHERE (EXCLUDED.announcement_count > COALESCE({stored}.announcement_count, -1) OR NOT {stored}.summary_ok) "
         f"  AND (EXCLUDED.summary_ok OR NOT {stored}.summary_ok)")
     if not written:   # 原本的通過檢查、新的沒有：留著原本的，只更新公告則數（則數一樣的不動）
         with get_engine().begin() as conn:
             conn.execute(sqlalchemy.text(
-                "UPDATE tw_stock.ai_card_summary SET announcement_count = :announcement_count "
+                "UPDATE tw_stock.ai_card_summary SET announcement_count = :announcement_count, updated_at = LOCALTIMESTAMP(0) "
                 "WHERE card_id = :card_id AND prompt_version = :prompt_version "
                 "  AND (announcement_count IS NULL OR announcement_count < :announcement_count)"),
                 {"announcement_count": row.get("announcement_count"), "card_id": row["card_id"],

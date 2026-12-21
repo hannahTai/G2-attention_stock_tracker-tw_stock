@@ -27,6 +27,8 @@ STEP_IMAGE = os.environ.get("STEP_IMAGE", "attention-stock-tracker")       # 專
 STEP_NETWORK = os.environ.get("STEP_NETWORK", "tw_stock_network")           # 和 db、rabbitmq 同一個 Docker 網路
 HOST_PROJECT_DIR = os.environ.get("HOST_PROJECT_DIR", "")                    # 專案在主機上的路徑（掛備份資料夾、開發時掛程式碼）
 STEP_MOUNT_CODE = os.environ.get("STEP_MOUNT_CODE") == "1"                  # 開發時：把主機上的程式碼掛進容器（用最新的，不用重 build）
+CLOUD_SQL_BACKUP = os.environ.get("CLOUD_SQL_BACKUP") == "1"                # 雲端：Cloud SQL 自己備份，不排 pg_dump 的備份
+BIGQUERY_SYNC = bool(os.environ.get("GCP_PROJECT_ID"))                      # 雲端：每天同步到 BigQuery
 
 # 臨時容器要的設定（專案讀的環境變數，見 common/config.py）：執行時從 scheduler 的環境變數複製
 STEP_ENV_NAMES = (
@@ -35,7 +37,8 @@ STEP_ENV_NAMES = (
     "ANTHROPIC_API_KEY", "AI_CLASSIFY_MODEL", "AI_SUMMARY_MODEL", "AI_CARD_MODEL", "EMBED_MODEL", "HF_HOME",
     "NEWS_LOOKBACK_DAYS", "NETWORK_CHECK_URL", "SLEEP_SECONDS", "SLEEP_SECONDS_MOPS", "SLEEP_SECONDS_FINMIND",
     "SLEEP_SECONDS_NEWS_DETAIL", "MAX_RETRIES", "RETRY_DELAY_SECONDS", "RESULT_WAIT_SECONDS", "JOB_LOG", "LOG_DIR",
-    "LOG_KEEP_DAYS", "API_URL", "WEB_URL", "BACKUP_DIR", "PG_DUMP",
+    "LOG_KEEP_DAYS", "API_URL", "WEB_URL", "BACKUP_DIR", "PG_DUMP", "CLOUD_SQL_BACKUP",
+    "GCP_PROJECT_ID", "BQ_DATASET", "BQ_LOCATION",
 )
 
 # 每天的股價線跑完（analyze 成功）就更新這個 Asset；新聞線除了固定時間，看到它更新也跑一次（處理今天）

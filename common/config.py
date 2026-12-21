@@ -76,6 +76,14 @@ LOG_KEEP_DAYS = int(os.environ.get("LOG_KEEP_DAYS", "30"))
 # 沒裝 pg_dump／psql 時，到 WSL 裡的哪個 Docker 容器跑
 BACKUP_DIR = pathlib.Path(os.environ.get("BACKUP_DIR", str(PROJECT_ROOT / "data" / "backup")))
 PG_CONTAINER = os.environ.get("PG_CONTAINER", "postgres")
+# 雲端的資料庫是 Cloud SQL，它每天自己備份：設 1 就不排 pg_dump 的備份、每天的檢查也不看備份檔（gcp/env-from-secrets.sh 設）
+CLOUD_SQL_BACKUP = os.environ.get("CLOUD_SQL_BACKUP") == "1"
+
+# BigQuery（scripts/sync_bigquery.py）：每天把 stage、app、ai 的表上次之後改過的資料同步過去。
+# GCP_PROJECT_ID 沒設（本機）就不同步；雲端由 gcp/env-from-secrets.sh 設
+GCP_PROJECT_ID = os.environ.get("GCP_PROJECT_ID", "")
+BQ_DATASET = os.environ.get("BQ_DATASET", "tw_stock")
+BQ_LOCATION = os.environ.get("BQ_LOCATION", "asia-east1")   # 和 Cloud SQL、VM 同一區
 
 # AI（ai/）：Claude API。金鑰的環境變數 ANTHROPIC_API_KEY 由 anthropic 套件自己讀；沒設就跳過 AI 任務，資料線照常
 ANTHROPIC_API_KEY = secret("ANTHROPIC_API_KEY")

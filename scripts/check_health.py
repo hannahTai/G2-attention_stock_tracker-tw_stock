@@ -11,7 +11,8 @@
    （當天還沒過完，清單還會變），所以太久沒有＝新聞線沒在跑（Airflow 停了、新聞線一直失敗、FinMind 的 token 過期）。
    不看新聞線有沒有任務失敗：新聞網站常擋，幾乎每輪都有幾則失敗，看那個會天天誤報
 3. 網站：資料 API 的 /health 回 ok（資料庫連得上）、網頁打得開
-4. 備份：最新一份在 1.5 天內（每天 23:30 備份；23:00 檢查時看到的是前一天晚上的，少備份一天就超過）
+4. 備份：最新一份在 1.5 天內（每天 23:30 備份；23:00 檢查時看到的是前一天晚上的，少備份一天就超過）。
+   雲端（CLOUD_SQL_BACKUP=1）不查：Cloud SQL 每天自己備份
 只讀資料庫、備份資料夾、打網址，不改任何東西。
 """
 import argparse
@@ -25,7 +26,7 @@ import xml.sax.saxutils
 import requests
 
 from common import date_utils, repository
-from common.config import API_URL, BACKUP_DIR, DB_NAME
+from common.config import API_URL, BACKUP_DIR, CLOUD_SQL_BACKUP, DB_NAME
 from crawler import client as crawler_client
 
 WEB_URL = os.environ.get("WEB_URL", "http://127.0.0.1:8502")
@@ -153,7 +154,7 @@ def find_problems(now: datetime.datetime) -> list[str]:
         problems = []
     checks = (("開休市日期", lambda: calendar_problem(now.date())), ("上一個交易日", lambda: previous_day_problem(previous)),
               ("股價線", lambda: stock_line_problem(now, trading)), ("新聞線", lambda: news_line_problem(now)),
-              ("備份", lambda: backup_problem(now)), ("網站", lambda: site_problems()))
+              *(() if CLOUD_SQL_BACKUP else (("備份", lambda: backup_problem(now)),)), ("網站", lambda: site_problems()))
     for name, check in checks:
         try:
             result = check()

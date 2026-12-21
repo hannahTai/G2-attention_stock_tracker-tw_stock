@@ -136,10 +136,12 @@ CREATE TABLE IF NOT EXISTS ai_card_summary (
     model               VARCHAR(50)  NOT NULL,
     summarized_at       TIMESTAMP(0) NOT NULL DEFAULT LOCALTIMESTAMP(0),
     announcement_count  INT,
+    updated_at          TIMESTAMP(0) NOT NULL DEFAULT LOCALTIMESTAMP(0),
     PRIMARY KEY (card_id, prompt_version)
 );
 -- 舊的資料庫（這一欄加進來以前建的表）：補上這一欄，舊的列是 NULL（不會因為這一欄重寫）
 ALTER TABLE ai_card_summary ADD COLUMN IF NOT EXISTS announcement_count INT;
+ALTER TABLE ai_card_summary ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP(0) NOT NULL DEFAULT LOCALTIMESTAMP(0);
 CREATE INDEX IF NOT EXISTS idx_ai_card_summary_stock ON ai_card_summary (stock_id, card_date);   -- app_card 用它接
 COMMENT ON TABLE ai_card_summary IS '卡片 AI 摘要：監控名單上的每一張（stage_watched_stock）每天 2～3 句白話（最近為什麼漲跌、公告和新聞裡的原因）';
 COMMENT ON COLUMN ai_card_summary.card_id IS '卡片代號：md5(證券代號_日期)，例如 md5(''2330_20261120'')；ai_llm_call.ref_key 記這個';
@@ -153,4 +155,5 @@ COMMENT ON COLUMN ai_card_summary.summary_ok IS '摘要通過程式檢查：不�
 COMMENT ON COLUMN ai_card_summary.reused IS '沿用前一天的摘要（輸入一樣，沒有呼叫 API）';
 COMMENT ON COLUMN ai_card_summary.model IS '模型';
 COMMENT ON COLUMN ai_card_summary.summarized_at IS '這一列寫入的時間（台灣時間；沿用前一天的摘要也是寫入的時間）';
+COMMENT ON COLUMN ai_card_summary.updated_at IS '這一列最後改動的時間（台灣時間；只更新公告則數也算）。同步到 BigQuery 用它找改過的列（summarized_at 是網頁上的摘要時間，只更新則數時不動）';
 COMMENT ON COLUMN ai_card_summary.announcement_count IS '寫的時候給了幾則公告（那天往前 30 天）；之後又出現新的公告（例如傍晚才發），下一輪新聞線重寫。NULL＝舊的列，不重寫';

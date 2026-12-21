@@ -64,6 +64,17 @@ def test_backup_must_be_recent(tmp_path):
     assert "太久沒備份" in check_health.backup_problem(NIGHT, tmp_path)                             # 週二晚上：週一沒備份
 
 
+def test_cloud_sql_skips_the_backup_check(monkeypatch):
+    """雲端：Cloud SQL 自己備份，每天的檢查不看備份檔。"""
+    monkeypatch.setattr(check_health, "CLOUD_SQL_BACKUP", True)
+    monkeypatch.setattr(check_health, "backup_problem", lambda now: pytest.fail("不該查備份"))
+    for name in ("is_trading_day", "previous_stock_day", "calendar_problem", "previous_day_problem",
+                 "stock_line_problem", "news_line_problem"):
+        monkeypatch.setattr(check_health, name, lambda *args: None)
+    monkeypatch.setattr(check_health, "site_problems", lambda: [])
+    assert check_health.find_problems(NIGHT) == []
+
+
 def test_find_problems_keeps_checking_when_the_database_is_down(monkeypatch):
     def down(day):
         raise ConnectionError("連不上")

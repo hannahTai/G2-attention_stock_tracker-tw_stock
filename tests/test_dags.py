@@ -8,6 +8,8 @@
 import pathlib
 import sys
 
+import jinja2
+
 import pytest
 
 pytest.importorskip("airflow")
@@ -42,6 +44,28 @@ def test_all_dags_load(dags):
     assert set(dags) == {"tw_stock_stock_line", "tw_stock_news_line", "tw_stock_backfill", "tw_stock_backup",
                          "tw_stock_health_check"}
     assert all(dag.max_active_runs == 1 and not dag.catchup for dag in dags.values())
+
+
+def test_cloud_sql_has_no_backup_dag(monkeypatch):
+    """雲端（CLOUD_SQL_BACKUP=1）：Cloud SQL 自己備份，只留每天的檢查。"""
+    monkeypatch.setenv("CLOUD_SQL_BACKUP", "1")
+    monkeypatch.delitem(sys.modules, "tw_stock_common", raising=False)   # 重新讀環境變數；測完換回原本的
+    bag = dagbag_module.DagBag(dag_folder=str(DAG_FOLDER / "tw_stock_maintenance.py"))
+    assert bag.import_errors == {}
+    assert set(bag.dags) == {"tw_stock_health_check"}
+
+
+def test_bigquery_sync_only_in_the_cloud(monkeypatch):
+    """有 GCP_PROJECT_ID（雲端）才有同步到 BigQuery 的 DAG。"""
+    monkeypatch.setenv("GCP_PROJECT_ID", "tw-stock-test")
+    monkeypatch.delitem(sys.modules, "tw_stock_common", raising=False)   # 重新讀環境變數；測完換回原本的
+    bag = dagbag_module.DagBag(dag_folder=str(DAG_FOLDER / "tw_stock_maintenance.py"))
+    assert bag.import_errors == {}
+    dag = bag.dags["tw_stock_bigquery_sync"]
+    assert dag.params["full"] is False                     # 手動觸發可以勾 full（整張重搬）
+    template = jinja2.Template(dag.tasks[0].command)
+    assert template.render(params={"full": False}) == "python scripts/sync_bigquery.py"
+    assert template.render(params={"full": True}) == "python scripts/sync_bigquery.py --full"
 
 
 def test_stock_line_branches_on_trading_day(dags):
