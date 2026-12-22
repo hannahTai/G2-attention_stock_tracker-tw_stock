@@ -38,6 +38,7 @@ set_env COMPOSE_DB_HOST "${db_ip}"               # 容器連的資料庫（compo
 set_env COMPOSE_FILE docker-compose.yml          # 雲端不疊 docker-compose.local.yml（不掛程式碼、不自動重載）
 set_env HOST_PROJECT_DIR "${PWD}"                # Airflow 起臨時容器時掛進去的專案路徑
 set_env GCP_PROJECT_ID "${PROJECT_ID}"           # 每天同步到 BigQuery（scripts/sync_bigquery.py；有設才排這個 DAG）
+set_env API_AUTH 1                              # 資料 API 不公開：每天的檢查打 /health 時帶 ID token
 set_env CLOUD_SQL_BACKUP 1                      # Cloud SQL 每天自己備份：不排 pg_dump 的備份，每天的檢查也不看備份檔
 # RabbitMQ 用標準埠號（.env.example 裡是本機的 5673）：VM1 開在這個埠號、VM2 和手動跑的程式連這個埠號。
 # 其他埠號 .env 不寫，用 docker-compose.yml 的預設（標準的；tunnel.sh 也照標準的接）

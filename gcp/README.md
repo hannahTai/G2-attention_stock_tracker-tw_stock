@@ -18,7 +18,7 @@
 
 ![雲端架構](architecture.png)
 
-- **藍線**：使用者看網頁。網頁 → 資料 API → Cloud SQL，全程 HTTPS，API 走私有 IP 讀資料庫。
+- **藍線**：使用者看網頁。網頁 → 資料 API → Cloud SQL，全程 HTTPS，API 走私有 IP 讀資料庫。網頁是唯一公開的入口；資料 API 不公開，只有網頁和 VM 的服務帳戶能呼叫。
 - **橘線**：每天的資料線。Airflow 排程 → RabbitMQ → VM2 的 worker 抓資料源、呼叫 Claude → 寫進 Cloud SQL；每天 23:50 Airflow 再把 Cloud SQL 上次同步之後改過的資料搬到 BigQuery（`scripts/sync_bigquery.py`：整天重做的表在 BigQuery 也整天替換，其他的用主鍵 MERGE）。
 - **灰色虛線**：管理。Secret Manager 發密碼給 VM（和 Cloud Run 的 API）；本機用 gcloud 建資源、用 SSH 通道看 Airflow 和 Flower。
 - 圖上沒畫 Artifact Registry：它只在 `deploy-run.sh` 放 image、Cloud Run 拉 image 時用到。
@@ -63,14 +63,16 @@
 | 14 | VM2 | `bash gcp/start-vm2.sh` | 起八個 worker（第一次要下載 bge-m3 模型，等幾分鐘） |
 | 15 | 本機 | `bash gcp/tunnel.sh` | 接 SSH 通道：瀏覽器開 http://localhost:9080 （Airflow）、http://localhost:9555 （Flower，看八個 worker 都上線） |
 | 16 | 瀏覽器 | Airflow 畫面 | 手動觸發 `tw_stock_stock_line`（選最近一個交易日），每一步都變綠 |
-| 17 | VM1 | `bash gcp/deploy-run.sh api v1` | API 上 Cloud Run，印出網址（也寫進 VM1 的 `.env`，每天的檢查要打） |
+| 17 | VM1 | `bash gcp/deploy-run.sh api v1` | API 上 Cloud Run，印出網址（也寫進 VM1 的 `.env`，每天的檢查要打）。API 不公開：只授權網頁和 VM 呼叫，所以最後的檢查回 403 是對的 |
 | 18 | VM1 | `bash gcp/deploy-run.sh web v1`，再 `docker compose up -d --no-deps airflow-scheduler` | 網頁上 Cloud Run，印出網址：打開就是雲端版的網站；重開 scheduler 讓每天的檢查讀到兩個網址 |
 | 19（選做） | 本機 | `bash gcp/create-monitoring.sh {你的 email}` | 網站連不上、資料庫硬碟快滿、VM 記憶體不夠時寄信給你 |
+| 20（選做） | 本機 | `bash gcp/map-domain.sh www.{你的網址}`，加完 DNS 後 `bash gcp/map-domain.sh status www.{你的網址}` | 用自己買的網址開網頁（Google 免費發 HTTPS 憑證，接上去不另外收錢）。第一次會先叫你跑 `gcloud domains verify` 證明網址是你的；接著印出要加到 DNS 的紀錄（用 Cloudflare 的話雲朵要關成灰色）。原本的 run.app 網址照樣能用 |
 
 上線之後兩台 VM、Cloud SQL 24 小時開著，不用開開關關。平常的操作：
 
 | 時機 | 執行環境 | 指令 | 說明 |
 |-----|-------|-------|-------|
+| 從公開的 API 換成不公開（只要做一次） | VM1 | `git pull`、`bash gcp/env-from-secrets.sh vm1`、`docker compose up -d --no-deps airflow-scheduler`，再 `bash gcp/deploy-run.sh web v{下一版}`，**最後**才 `bash gcp/deploy-run.sh api v{下一版}` | 先讓每天的檢查和網頁開始帶 token，再把 API 關起來，網站中間不會斷 |
 | 改了程式 | VM1／VM2／VM1 | `git push` 後 `bash gcp/start-vm1.sh`、`bash gcp/start-vm2.sh`、`bash gcp/deploy-run.sh api\|web v{下一版}` | 拉新程式、重 build、重起 |
 | 想馬上更新 BigQuery（不等 23:50） | 瀏覽器 | Airflow 畫面手動觸發 `tw_stock_bigquery_sync` | 只搬上次同步之後改過的，約 1 分鐘；勾 `full` 是整張重搬（Cloud SQL 還原過之後要做一次） |
 | 收到警告信 | 瀏覽器 | Console 的「Monitoring」→「快訊」 | 看是哪一條規則、從什麼時候開始 |
@@ -154,6 +156,9 @@ VM2 換成 Spot，每月從約 US$54 降到約 US$16。
 - **SSH 不對外**：只能經過 Google 的 IAP 連進去（要先登入 Google 帳號），網路上的掃描機器人連不到。
 - **不開對外埠號**：資料庫只有私有 IP；Airflow、Flower 只開在 VM1 內部，用 `tunnel.sh` 看。
 - **log 不塞爆硬碟**：每個容器的 log 最多 30 MB。
+- **資料 API 不公開**：網頁是從伺服器呼叫 API，瀏覽器不會直接打它，所以 API 只授權網頁和 VM 的服務帳戶呼叫（帶 Google 發的 ID token，`common/api_auth.py`）。沒帶的請求 Cloud Run 直接回 403，碰不到程式和資料庫。自己要看 API 的 `/docs`：本機跑 `gcloud run services proxy tw-stock-api --region=asia-east1`，開 http://localhost:8080/docs 。
+- **網頁的流量限制**：同一個 IP 每分鐘最多 600 個請求（`config.sh` 的 `WEB_RATE_LIMIT`），超過回 429、不打 API（`dashboard/rate_limit.py`）；CSS、JS 不算。一個人一分鐘很難超過 30 個；設寬一點是因為教室裡大家共用同一個對外 IP。
+- **被狂刷也不會帳單爆掉**：Cloud Run 最多開 3 個容器（`--max-instances=3`），被刷的時候網站變慢，費用不會一直往上加；網路層的大流量攻擊（封包灌爆）由 Google 的前端網路自己吸收。
 
 還原到某個時間點（例如誤刪資料前一刻），會另外開一台新的實例，確認沒問題再切過去：
 

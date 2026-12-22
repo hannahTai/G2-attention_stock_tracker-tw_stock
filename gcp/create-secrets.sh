@@ -12,8 +12,7 @@ source ./config.sh
 # 本機 .env 裡某個變數的值（沒有就空字串）
 local_env() { grep -E "^$1=" ../.env 2>/dev/null | tail -n 1 | cut -d= -f2- || true; }
 
-project_number=$(gcloud projects describe "${PROJECT_ID}" --format="value(projectNumber)")
-vm_sa="${project_number}-compute@developer.gserviceaccount.com"   # VM 用的服務帳戶（Compute Engine 預設的）
+vm_sa=$(vm_sa)   # VM 用的服務帳戶（Compute Engine 預設的）
 
 # Cloud Run 的服務帳戶（已經有就不動）；VM1 要用它們部署（deploy-run.sh 的 --service-account），所以 VM 的身分要能「代表」它們
 for sa in "${RUN_API_SA}" "${RUN_WEB_SA}"; do
@@ -61,6 +60,11 @@ for role in roles/bigquery.dataEditor roles/bigquery.jobUser; do
     --member="serviceAccount:${vm_sa}" --role="${role}" --condition=None >/dev/null
 done
 echo "已授權寫 BigQuery"
+
+# VM1 部署 Cloud Run（deploy-run.sh 的 --allow-unauthenticated 要改服務的 IAM 政策，預設的 Editor 沒有這個權限，網站會是 403）
+gcloud projects add-iam-policy-binding "${PROJECT_ID}" \
+  --member="serviceAccount:${vm_sa}" --role=roles/run.admin --condition=None >/dev/null
+echo "已授權 VM 部署 Cloud Run"
 
 gcloud secrets list
 echo "下一步：bash gcp/create-cloudsql.sh"

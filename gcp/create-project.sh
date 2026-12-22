@@ -44,9 +44,9 @@ else
 fi
 
 echo "=== 4/4 預算警告 ${BUDGET_NAME} ==="
-# 設預算的 API 要在專案裡先啟用
+# 設預算的 API 要在專案裡先啟用；budgets 指令要用 --billing-project 指定拿哪個專案的 API 額度（不指定會被拒絕：USER_PROJECT_DENIED）
 gcloud services enable billingbudgets.googleapis.com cloudbilling.googleapis.com
-if gcloud billing budgets list --billing-account="${account}" --format="value(displayName)" | grep -qx "${BUDGET_NAME}"; then
+if gcloud billing budgets list --billing-account="${account}" --billing-project="${project}" --format="value(displayName)" | grep -qx "${BUDGET_NAME}"; then
   echo "已經存在，跳過"
 else
   currency=$(gcloud billing accounts describe "${account}" --format="value(currencyCode)")
@@ -57,7 +57,7 @@ else
   esac
   # 花到 50%、90%、100% 寄信給帳單帳戶的管理員（就是你）。只通知，不會自動關機
   # EXCLUDE_ALL_CREDITS：用「扣試用額度之前」的金額算。預設會先扣額度，試用期間淨花費一直是 0，警告永遠不會響
-  gcloud billing budgets create --billing-account="${account}" \
+  gcloud billing budgets create --billing-account="${account}" --billing-project="${project}" \
     --display-name="${BUDGET_NAME}" \
     --budget-amount="${amount}" \
     --credit-types-treatment=EXCLUDE_ALL_CREDITS \
@@ -70,5 +70,5 @@ fi
 echo "=== 確認 ==="
 echo "專案：$(gcloud config get-value project 2>/dev/null)"
 echo "帳單：$(gcloud billing projects describe "${project}" --format="value(billingEnabled)")（要是 True）"
-gcloud billing budgets list --billing-account="${account}" --format="table(displayName,amount.specifiedAmount)"
+gcloud billing budgets list --billing-account="${account}" --billing-project="${project}" --format="table(displayName,amount.specifiedAmount)"
 echo "下一步：git push（把 gcp/ 推上 GitHub），再 bash gcp/setup-project.sh"

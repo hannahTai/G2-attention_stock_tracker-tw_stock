@@ -42,24 +42,25 @@ for target in "${targets[@]}"; do
   fi
 
   echo "等開機腳本裝好 Docker（第一次約 2～3 分鐘）..."
+  # 裝好＝Docker 服務在跑、docker 群組建好了（只看指令在不在不夠：指令先出現，群組、服務晚一點才好）
+  ready=false
   for _ in $(seq 1 40); do
-    if on_vm "${vm}" "command -v docker" >/dev/null 2>&1; then
-      break
+    if on_vm "${vm}" "systemctl is-active --quiet docker && getent group docker" >/dev/null 2>&1; then
+      ready=true; break
     fi
     sleep 15
   done
-  on_vm "${vm}" "command -v docker" >/dev/null || { echo "${vm} 的 Docker 還沒裝好，過幾分鐘再執行一次這支腳本" >&2; exit 1; }
+  [[ "${ready}" == true ]] || { echo "${vm} 的 Docker 還沒裝好，過幾分鐘再執行一次這支腳本" >&2; exit 1; }
 
   # docker 群組：重新登入 SSH 後生效；專案 clone 到家目錄（repo 是公開的，不用帳密）
   on_vm "${vm}" "sudo usermod -aG docker \"\$USER\" && { [ -d ~/${REPO_DIR} ] || git clone ${REPO_URL} ~/${REPO_DIR}; }"
 done
 
-if [[ "${VM2_SPOT}" == true ]]; then
+if [[ "${VM2_SPOT}" == true && "${1:-all}" != vm1 ]]; then   # 授權綁在 VM2 上，要等 VM2 開好（只開 VM1 時跳過）
   # VM1 要能把被收回的 VM2 開回來：VM 用的服務帳戶要有開關 VM 的權限。
   # 只給 VM2 這一台（不是整個專案）。Cloud Run 用自己的服務帳戶（create-secrets.sh），沒有這個權限
-  project_number=$(gcloud projects describe "${PROJECT_ID}" --format="value(projectNumber)")
   gcloud compute instances add-iam-policy-binding "${VM2}" --zone="${ZONE}" \
-    --member="serviceAccount:${project_number}-compute@developer.gserviceaccount.com" \
+    --member="serviceAccount:$(vm_sa)" \
     --role=roles/compute.instanceAdmin.v1 >/dev/null
 fi
 

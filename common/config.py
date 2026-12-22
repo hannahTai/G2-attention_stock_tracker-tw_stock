@@ -56,6 +56,10 @@ DB_NAME = os.environ.get("DB_NAME", "tw_stock")
 # 網頁（dashboard/）呼叫的資料 API（api/，FastAPI）
 # 寫 127.0.0.1 不寫 localhost：Windows 會先試 IPv6（::1），uvicorn 只開在 IPv4，每次要多等約 2 秒
 API_URL = os.environ.get("API_URL", "http://127.0.0.1:8001")
+# 雲端的 API 不公開：設 1 呼叫時帶 Google 的 ID token（common/api_auth.py；gcp/deploy-run.sh、env-from-secrets.sh 設）
+API_AUTH = os.environ.get("API_AUTH") == "1"
+# 網頁的流量限制：同一個 IP 每分鐘最多幾個請求，超過回 429（dashboard/rate_limit.py）；0＝不限（本機），雲端由 gcp/deploy-run.sh 設
+WEB_RATE_LIMIT = int(os.environ.get("WEB_RATE_LIMIT", "0"))
 
 # Celery 任務佇列：1（預設）＝producer 把任務送進 RabbitMQ，由 worker 執行（common/worker.py，要先 docker compose up）；
 # 0＝在這台電腦依序執行，不需要 RabbitMQ（沒開 Docker 時臨時用）

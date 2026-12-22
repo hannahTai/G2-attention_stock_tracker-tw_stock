@@ -47,4 +47,4 @@ fi
 echo "=== 3/3 連線資訊 ==="
 gcloud sql instances list --filter="name=${SQL_INSTANCE}"
 echo "內部 IP：$(sql_ip)（VM 的 .env 由 env-from-secrets.sh 自動填，不用抄）"
-echo "下一步：uv run python scripts/backup_db.py（做一份新的備份），再 bash gcp/migrate-db.sh"
+echo "下一步：bash gcp/migrate-db.sh（會先暫停本機排程、自己做一份新的備份）"

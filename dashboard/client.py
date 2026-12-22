@@ -8,7 +8,7 @@ import urllib.parse
 
 import requests
 
-from common import config
+from common import api_auth, config
 
 DATE_TEXT = re.compile(r"\d{4}-\d{2}-\d{2}")
 TIME_TEXT = re.compile(r"\d{2}:\d{2}:\d{2}")
@@ -46,8 +46,8 @@ def get(path: str, day: datetime.date | None = None) -> dict:
     """GET 一個端點；day 給了就帶 ?date=20261120。錯誤一律變成 ApiError。"""
     params = {"date": day.strftime("%Y%m%d")} if day else {}
     try:
-        response = requests.get(config.API_URL + path, params=params, timeout=10)
-    except requests.RequestException as exc:
+        response = requests.get(config.API_URL + path, params=params, headers=api_auth.headers(), timeout=10)
+    except (requests.RequestException, api_auth.AuthError) as exc:
         raise ApiError(f"連不上資料 API（{config.API_URL}），先啟動：uv run uvicorn api.main:app --port 8001") from exc
     if response.status_code != 200:
         try:

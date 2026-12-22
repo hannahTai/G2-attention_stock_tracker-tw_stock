@@ -8,7 +8,7 @@ import fastapi.testclient
 import pytest
 
 from dashboard import app as dashboard_app
-from dashboard import client
+from dashboard import client, rate_limit
 from tests.web_fixtures import CARDS, DAY, card_of, stats_response, stock_detail
 
 
@@ -156,3 +156,14 @@ def test_client_reads_the_missing_stock_detail(monkeypatch):
     with pytest.raises(client.ApiError) as caught:
         client.get("/cards")
     assert (caught.value.message, caught.value.last_date) == ("11/20 以前沒有資料", None)
+
+
+def test_web_returns_429_after_too_many_requests(web, monkeypatch):
+    """同一個訪客一分鐘超過上限回 429（雲端的流量限制，dashboard/rate_limit.py）。"""
+    monkeypatch.setattr(dashboard_app, "limiter", rate_limit.Limiter(2))
+    visitor = {"X-Forwarded-For": "9.9.9.9, 1.1.1.1"}   # 最後一個才是 Cloud Run 看到的訪客 IP
+    assert [web.get("/", headers=visitor).status_code for _ in range(3)] == [200, 200, 429]
+    blocked = web.get("/", headers=visitor)
+    assert blocked.status_code == 429 and "請等一分鐘" in blocked.text and int(blocked.headers["Retry-After"]) >= 1
+    assert web.get("/static/style.css", headers=visitor).status_code == 200            # 靜態檔不算
+    assert web.get("/", headers={"X-Forwarded-For": "9.9.9.9, 2.2.2.2"}).status_code == 200   # 別的訪客不受影響

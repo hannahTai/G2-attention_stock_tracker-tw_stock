@@ -24,6 +24,7 @@ dependencies = [
     "torch>=2.6",                 # sentence-transformers 要用；從下面的 pytorch-cpu 裝 CPU 版（比預設的 CUDA 版小約 2 GB）
     "scikit-learn>=1.6",
     "google-cloud-bigquery>=3.27",# 雲端：每天把改過的資料同步到 BigQuery（scripts/sync_bigquery.py）
+    "google-auth>=2.40",          # 雲端：呼叫不公開的資料 API 時帶 ID token（common/api_auth.py）
     "pyarrow>=18",                # BigQuery 從 DataFrame 載入資料要用
 ]
 

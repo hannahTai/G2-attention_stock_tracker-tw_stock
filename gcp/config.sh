@@ -18,6 +18,8 @@ SQL_INSTANCE="${SQL_INSTANCE:-tw-stock-pg}"
 SQL_TIER="${SQL_TIER:-db-g1-small}"            # 1.7 GB 記憶體，這個資料量夠用；db-f1-micro（0.6 GB）跑八個 worker 太緊
 SQL_STORAGE="${SQL_STORAGE:-10GB}"             # 目前資料約 1 GB，空間不夠會自動放大
 SQL_AVAILABILITY="${SQL_AVAILABILITY:-ZONAL}"  # ZONAL：單一區域，壞了從備份還原；REGIONAL：高可用，另一個區域放備援機，費用加倍
+WEB_RATE_LIMIT="${WEB_RATE_LIMIT:-600}"       # 網頁：同一個 IP 每分鐘最多幾個請求，超過回 429。一個人一分鐘很難超過 30；
+                                              # 設寬一點是因為教室、公司裡大家共用同一個對外 IP，demo 時一起看不會被擋
 RUN_MIN_INSTANCES="${RUN_MIN_INSTANCES:-0}"    # 0：沒人看就縮到零、不計費，第一個訪客等幾秒；改 1 常駐，每月多約 US$20
 DB_USER="${DB_USER:-postgres}"                 # Cloud SQL 內建的管理帳號，和本機 .env 的 DB_USER 相同
 DB_NAME="${DB_NAME:-tw_stock}"
@@ -75,6 +77,9 @@ sql_ip() { gcloud sql instances describe "${SQL_INSTANCE}" --format="value(ipAdd
 
 # Cloud Run 服務的網址（還沒部署就是空的）：run_url api|web
 run_url() { gcloud run services describe "tw-stock-$1" --region="${REGION}" --format="value(status.url)" 2>/dev/null || true; }
+
+# VM 用的服務帳戶（Compute Engine 預設的那個）
+vm_sa() { echo "$(gcloud projects describe "${PROJECT_ID}" --format="value(projectNumber)")-compute@developer.gserviceaccount.com"; }
 
 # VM 的內部 IP（同一個 VPC 互連用；停機重開不會變）
 vm_internal_ip() { gcloud compute instances describe "$1" --zone="${ZONE}" --format="value(networkInterfaces[0].networkIP)"; }

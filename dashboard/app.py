@@ -25,12 +25,25 @@ import fastapi
 import fastapi.responses
 import fastapi.staticfiles
 
+from common import config
 from common.date_utils import parse_yyyymmdd_strict
-from dashboard import client, render, views
+from dashboard import client, rate_limit, render, views
 
 # 網頁不是 API：不開 /docs、/openapi.json（openapi_url=None 連 /docs、/redoc 一起關掉）
 app = fastapi.FastAPI(openapi_url=None)
 app.mount("/static", fastapi.staticfiles.StaticFiles(directory=render.HERE / "static"), name="static")
+limiter = rate_limit.Limiter(config.WEB_RATE_LIMIT)
+
+
+@app.middleware("http")
+async def limit_rate(request: fastapi.Request, call_next):
+    """同一個 IP 一分鐘內請求太多：回 429，不打 API（CSS、JS 這些靜態檔不算，開一頁本來就要好幾個）。"""
+    if not request.url.path.startswith("/static/"):
+        ip = rate_limit.client_ip(request.headers.get("x-forwarded-for"), request.client.host if request.client else None)
+        if not limiter.allow(ip):
+            return fastapi.responses.HTMLResponse(render.error_html("看太快了，請等一分鐘再試。"), status_code=429,
+                                                  headers={"Retry-After": str(limiter.seconds_left())})
+    return await call_next(request)
 
 
 def parse_date(text: str | None) -> datetime.date | None:

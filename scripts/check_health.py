@@ -25,7 +25,7 @@ import xml.sax.saxutils
 
 import requests
 
-from common import date_utils, repository
+from common import api_auth, date_utils, repository
 from common.config import API_URL, BACKUP_DIR, CLOUD_SQL_BACKUP, DB_NAME
 from crawler import client as crawler_client
 
@@ -97,10 +97,10 @@ def site_problems() -> list[str]:
     """資料 API 的 /health 要回 ok（資料庫連得上）、網頁要打得開。"""
     problems = []
     try:
-        health = requests.get(f"{API_URL}/health", timeout=10).json()
+        health = requests.get(f"{API_URL}/health", headers=api_auth.headers(), timeout=10).json()
         if health.get("status") != "ok":
             problems.append(f"資料 API 連不上資料庫（{API_URL}/health 回 {health}）")
-    except (requests.RequestException, ValueError) as e:
+    except (requests.RequestException, ValueError, api_auth.AuthError) as e:
         problems.append(f"資料 API 沒回應（{API_URL}）：{type(e).__name__}")
     try:
         status = requests.get(WEB_URL, timeout=10).status_code
