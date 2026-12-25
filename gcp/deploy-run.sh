@@ -20,7 +20,7 @@ run_service="tw-stock-${service}"
 image="${REGION}-docker.pkg.dev/${PROJECT_ID}/${AR_REPO}/${APP_IMAGE}:${version}"
 
 echo "=== 1/3 build ${version} ==="
-git pull --ff-only
+pull_and_restart "$0" "$@"   # 拉完用新版的腳本重跑
 docker build --target app -t "${image}" .
 
 echo "=== 2/3 push ==="

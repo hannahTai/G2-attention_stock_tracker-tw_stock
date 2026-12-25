@@ -10,7 +10,7 @@ gcloud services enable \
   compute.googleapis.com sqladmin.googleapis.com secretmanager.googleapis.com \
   artifactregistry.googleapis.com run.googleapis.com bigquery.googleapis.com \
   servicenetworking.googleapis.com iap.googleapis.com monitoring.googleapis.com logging.googleapis.com \
-  iam.googleapis.com
+  iam.googleapis.com cloudresourcemanager.googleapis.com
 
 echo "=== 2/4 image 倉庫 ${AR_REPO} ==="
 if ! gcloud artifacts repositories describe "${AR_REPO}" --location="${REGION}" >/dev/null 2>&1; then

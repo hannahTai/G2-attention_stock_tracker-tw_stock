@@ -97,5 +97,13 @@ set_env() {
   rm -f "${tmp}"
 }
 
+# 拉最新程式後，用新版的這支腳本從頭重跑（bash 邊讀邊執行：不重跑的話，後面跑的可能還是舊版的內容）。
+# 用法：在腳本開頭 pull_and_restart "$0" "$@"
+pull_and_restart() {
+  [[ -n "${TW_STOCK_PULLED:-}" ]] && return 0
+  git pull --ff-only
+  TW_STOCK_PULLED=1 exec bash "gcp/$(basename "$1")" "${@:2}"   # 腳本都先 cd 到專案根目錄了
+}
+
 # 在 VM 上執行一段指令
 on_vm() { local vm="$1"; shift; gcloud compute ssh "${vm}" "${SSH_FLAGS[@]}" --command="$*"; }

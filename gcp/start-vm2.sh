@@ -19,7 +19,7 @@ if ! timeout 5 bash -c "</dev/tcp/${mq_host}/${RABBITMQ_AMQP_PORT}" 2>/dev/null;
 fi
 
 echo "=== 2/3 拉最新程式 ==="
-git pull --ff-only
+pull_and_restart "$0" "$@"   # 拉完用新版的腳本重跑
 
 echo "=== 3/3 build、起 worker ==="
 docker compose up -d --build --no-deps "${WORKERS[@]}"

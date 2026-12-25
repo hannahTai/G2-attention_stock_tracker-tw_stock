@@ -9,7 +9,7 @@ source gcp/config.sh
 grep -q '^COMPOSE_DB_HOST=' .env 2>/dev/null || { echo ".env 還沒設好：先執行 bash gcp/env-from-secrets.sh vm1" >&2; exit 1; }
 
 echo "=== 1/4 拉最新程式 ==="
-git pull --ff-only
+pull_and_restart "$0" "$@"   # 拉完用新版的腳本重跑
 
 echo "=== 2/4 build image ==="
 docker compose build setup airflow-init
