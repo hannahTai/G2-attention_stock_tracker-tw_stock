@@ -268,6 +268,20 @@ def test_clause_labels_are_colored_by_group():
     assert '<span class="ann-cat finance">財務報告</span>' in page
 
 
+def test_ai_category_replaces_clause_label():
+    """有 AI 分類就顯示 AI 的 13 類（顏色照 CATEGORY_GROUPS），官方條款只在還沒分類時用。"""
+    detail = stock_detail(card_of("2222"))
+    detail["announcements"] = [
+        {"stock_id": "2222", "announce_date": DAY, "announce_time": datetime.time(17, 0), "subject": "受邀參加投資論壇",
+         "announce_clause": "第12款", "clause_name": "法人說明會", "category": "股東會、董事會、法說會"},
+        {"stock_id": "2222", "announce_date": DAY, "announce_time": datetime.time(16, 0), "subject": "子公司累積虧損",
+         "announce_clause": "第51款", "clause_name": "其他重大事項", "category": "負面事件"}]
+    page = render.stock_html(detail)
+    assert '<span class="ann-cat governance">股東會、董事會、法說會</span>' in page
+    assert '<span class="ann-cat alert">負面事件</span>' in page
+    assert "法人說明會</span>" not in page
+
+
 def test_glossary_sits_above_the_timeline():
     """有處置時，「預收、撮合是什麼？」在處置紀錄打開後的最上面（時程前面）；沒有處置就不出現。"""
     page = render.stock_html(stock_detail(card_of("3333")))   # 處置中

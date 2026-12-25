@@ -8,7 +8,7 @@
   {%- if a.is_correction %}<span class="flag amber">更正</span>{% endif %}
   {%- if a.is_explanation %}<span class="flag mut">澄清</span>{% endif %}
   {%- if chev %}<span class="chev" aria-hidden="true"></span>{% endif %}</span>
-  <span class="ann-meta">{% if a.clause_name %}<span class="ann-cat {{ a.clause_group }}">{{ a.clause_name }}</span>{% endif %}<span class="mono">{{ a.time }}</span></span>
+  <span class="ann-meta">{% if a.label %}<span class="ann-cat {{ a.label_group }}">{{ a.label }}</span>{% endif %}<span class="mono">{{ a.time }}</span></span>
 {%- endmacro %}
 <div class="ann">
   {% if a.content %}

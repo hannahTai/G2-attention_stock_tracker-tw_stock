@@ -99,6 +99,15 @@ CLAUSE_GROUPS = {
 }
 CLAUSE_GROUP = {f"第{n}款": group for group, numbers in CLAUSE_GROUPS.items() for n in numbers}
 
+# AI 分的 13 類（ai.classifier.CATEGORIES）也照同樣 5 色分；還沒分類的公告改用官方條款（CLAUSE_GROUP）
+CATEGORY_GROUPS = {
+    "alert": ["負面事件"],
+    "finance": ["營收、自結損益", "財務報告", "股利、庫藏股"],
+    "deal": ["訂單、合約、合作", "新產品、認證、許可", "投資、資產買賣", "籌資"],
+    "governance": ["人事異動", "股東會、董事會、法說會"],
+}
+CATEGORY_GROUP = {name: group for group, names in CATEGORY_GROUPS.items() for name in names}
+
 # 30 格注意紀錄：深藍＝計入本次累計，淺藍＝已計入前次處置（算過、用掉了）；第 9～14 款不列入累計，和沒被列一樣留白
 CELL_SHADE = {"counted": "on", "not_counted": "", "reset": "reset", "none": ""}   # 格子的 class
 CELL_NOTE = {"counted": "計入本次累計", "not_counted": "第 9～14 款，不列入累計", "reset": "已計入前次處置", "none": "未列注意"}
@@ -887,8 +896,10 @@ def announcement_item(row: dict, trading_days: set[datetime.date]) -> dict:
         "subject": row["subject"],
         "is_correction": bool(row.get("is_correction")),
         "is_explanation": bool(row.get("is_explanation")),
-        "clause_name": row.get("clause_name"),
-        "clause_group": CLAUSE_GROUP.get(row.get("announce_clause") or "", "other"),   # 標籤顏色，見 CLAUSE_GROUPS
+        # 標籤：有 AI 分類就用 AI 的 13 類，還沒分類的用觀測站的官方條款；顏色見 CATEGORY_GROUPS、CLAUSE_GROUPS
+        "label": row.get("category") or row.get("clause_name"),
+        "label_group": (CATEGORY_GROUP.get(row["category"], "other") if row.get("category")
+                        else CLAUSE_GROUP.get(row.get("announce_clause") or "", "other")),
         "content": content,
         "is_table": is_table,
     }
